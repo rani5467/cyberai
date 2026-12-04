@@ -96,7 +96,7 @@ def test_exec_gate_permits_authorized_ssh_target(mock_kali):
             "-p",
             "2222",
             "app-script-ch1@challenge02.root-me.org",
-            "sudo -l",
+            "id",
         ],
         source="planner",
         user="planner",

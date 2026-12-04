@@ -2,16 +2,16 @@
   "requirement_id": "REQ-DOC-01",
   "verification_level": "static",
   "verification_command": "python3 scripts/living_doc.py verify",
-  "executed_at": "2026-10-24T09:22:25.865351+00:00",
-  "source_revision": "de9a6de5b4a1fba1af4440d20e127f3c56a4fa89",
+  "executed_at": "2026-12-04T19:55:17.083487+00:00",
+  "source_revision": "7514900f882a88716e976e8508da525d4f465d5c",
   "source_fingerprints": {
-    "docs/agent/": "17413bd89898d0932dc8414b684afe864ba4021d3bebe82f231c243a41a199be",
-    "docs/LIVING_DOCUMENTATION_FOUNDATION.md": "f9f649ccf14949583076a04040940e78376da1cd1842ef875f779c82b68fad2f"
+    "docs/agent/": "6d2a986f5d40eb8b12a2c8075ff9b5e1fb6855673901ff87934b75b392d36bea",
+    "docs/LIVING_DOCUMENTATION_FOUNDATION.md": "dafd87181b4199dce13ea52f4a022f963c786954818564f78670fa5ffe8ddf23"
   },
-  "duration_sec": 0.692,
+  "duration_sec": 10.28,
   "exit_code": 0,
   "status": "PASSED",
-  "test_count": 1,
+  "test_count": 0,
   "assertions_verified": true,
   "output_summary": "In docs/P1_REMEDIATION_REPORT.md: `tests/test_p1_regressions.py` | In docs/P1_REMEDIATION_REPORT.md: `exec_gate.py:32` | [+] Verification PASSED.",
   "environment": {

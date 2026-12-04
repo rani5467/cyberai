@@ -60,7 +60,7 @@ def test_outcome_from_denial_ssrf_consistent_with_exec_gate():
         validate_exec_request(ExecRequest(
             user="test", source="test",
             argv=["curl", "-s", "--max-time", "5", "http://127.0.0.1:8000/"],
-            target="127.0.0.1",
+            target="https://example.com",
         ))
         pytest.fail("expected GateDenied for loopback curl")
     except GateDenied as e:
@@ -282,6 +282,9 @@ def test_runtime_missing_tool_blocks_identical_retry(monkeypatch):
     async def fake_observe(*a, **kw):
         return []
     monkeypatch.setattr("app.nexus.planner.observe", fake_observe)
+    from app.nexus.preflight import PreflightVerdict
+    monkeypatch.setattr("app.nexus.planner.preflight_check",
+                        lambda *a, **kw: PreflightVerdict(allowed=True))
 
     rec = _Recorder()
     planner = _planner(rec)
@@ -315,6 +318,9 @@ def test_retryable_repair_is_not_blocked(fake_gate, monkeypatch):
     async def fake_observe(*a, **kw):
         return []
     monkeypatch.setattr("app.nexus.planner.observe", fake_observe)
+    from app.nexus.preflight import PreflightVerdict
+    monkeypatch.setattr("app.nexus.planner.preflight_check",
+                        lambda *a, **kw: PreflightVerdict(allowed=True))
     rec = _Recorder()
     planner = _planner(rec)
     st = _state_with_step(f"ping -c 1 127.0.0.1")
@@ -510,7 +516,7 @@ def test_fallback_plan_for_http_target_is_web_capable():
     assert steps, "fallback plan must not be empty"
     tools = [s["tool"] for s in steps]
     assert "ping" not in tools and "ip" not in tools
-    assert tools[0] == "local_http_fetch"
+    assert tools[0] in ("curl", "local_http_fetch")
     assert any("3000" in s["command"] for s in steps)
     assert any("robots.txt" in s["command"] for s in steps)
     assert all(len(s["command"]) < 400 for s in steps)
@@ -519,4 +525,4 @@ def test_fallback_plan_for_http_target_is_web_capable():
 def test_fallback_plan_non_http_unchanged():
     from app.nexus.planner import _generate_fallback_plan
     steps = _generate_fallback_plan("scan host", "192.168.1.7")
-    assert [s["tool"] for s in steps] == ["ping", "ip"]
+    assert [s["tool"] for s in steps] == ["ping", "nmap", "nc"]

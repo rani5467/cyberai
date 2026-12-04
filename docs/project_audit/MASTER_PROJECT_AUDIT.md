@@ -2,7 +2,7 @@
 
 > **Principal Engineering, Architectural & Security Assessment**  
 > **Evaluation Date**: November 19, 2026 (Reconciled & Verified)  
-> **Repository Commit**: [`de9a6de5b4a1fba1af4440d20e127f3c56a4fa89`](file:///home/kam/Desktop/files%20(6)) (Branch: `main`)  
+> **Repository Commit**: `de9a6de5b4a1fba1af4440d20e127f3c56a4fa89` (Branch: `main`)  
 > **Evaluator**: Interdisciplinary Architecture, Security, Systems Engineering & QA Audit Team  
 > **Authoritative Registry**: [`docs/RELEASE_ACCEPTANCE_REGISTRY.json`](file:///home/kam/Desktop/files%20(6)/docs/RELEASE_ACCEPTANCE_REGISTRY.json)  
 > **Audit Reconciliation**: [`docs/project_audit/AUDIT_RECONCILIATION_REPORT.md`](file:///home/kam/Desktop/files%20(6)/docs/project_audit/AUDIT_RECONCILIATION_REPORT.md)  

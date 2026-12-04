@@ -14,6 +14,7 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -24,12 +25,19 @@ from alembic.config import Config
 from alembic import command
 from alembic.script import ScriptDirectory
 
+_REPO_ROOT = str(Path(__file__).resolve().parents[2])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
 from scripts.db_backup import DatabaseBackupManager, compute_sha256, get_default_db_url
 
 
+_BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
 def get_alembic_config(db_url: str) -> Config:
-    config = Config("backend/alembic.ini")
-    config.set_main_option("script_location", "backend/migrations")
+    config = Config(os.path.join(_BACKEND_DIR, "alembic.ini"))
+    config.set_main_option("script_location", os.path.join(_BACKEND_DIR, "migrations"))
     config.set_main_option("sqlalchemy.url", db_url)
     return config
 
@@ -250,6 +258,10 @@ def test_workspace_organization_reassignment():
 # Task 4: Backup Hash Verification & Root vs Backend Resolution Tests
 # ─────────────────────────────────────────────────────────────────────────────
 
+@pytest.mark.skipif(
+    os.environ.get("AEGISCORE_ALLOW_LIVE_DB_TEST") != "1",
+    reason="Live cyberai.db verification disabled unless AEGISCORE_ALLOW_LIVE_DB_TEST=1",
+)
 def test_backup_hash_verification_and_path_resolution():
     """Verify get_default_db_url resolves backend/cyberai.db and compute_sha256 matches independent SHA-256."""
     repo_root = Path(__file__).resolve().parent.parent.parent
@@ -392,6 +404,10 @@ def test_postgresql_18_disposable_cluster_phase3b13():
 # Task 6: Live Database Catalog & Accounting Audit
 # ─────────────────────────────────────────────────────────────────────────────
 
+@pytest.mark.skipif(
+    os.environ.get("AEGISCORE_ALLOW_LIVE_DB_TEST") != "1",
+    reason="Live cyberai.db verification disabled unless AEGISCORE_ALLOW_LIVE_DB_TEST=1",
+)
 def test_live_database_schema_and_triggers_phase3b13():
     """Verify live cyberai.db is stamped at head a3b4c5d6e7f8, has 9 triggers, 0 FK errors, and 6,493 rows."""
     live_db_path = "backend/cyberai.db"

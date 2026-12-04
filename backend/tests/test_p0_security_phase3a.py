@@ -44,16 +44,31 @@ def test_db():
 def analyst_token(client):
     """Create or retrieve an analyst user and return an access token."""
     db = SessionLocal()
+    org = db.query(models.Organization).filter(models.Organization.id == models.LEGACY_ORG_ID).first()
+    if not org:
+        db.add(models.Organization(id=models.LEGACY_ORG_ID, slug="legacy", name="Legacy Organization"))
+        db.commit()
     existing = db.query(models.User).filter(models.User.username == "analyst_p3a").first()
     if not existing:
-        analyst = models.User(
+        existing = models.User(
             username="analyst_p3a",
             hashed_password=security.hash_password("analystpass123"),
             role="analyst",
             plan="enterprise",
             email="analyst@cyberai.local",
+            default_org_id=models.LEGACY_ORG_ID,
+            default_ws_id=models.LEGACY_WS_ID,
         )
-        db.add(analyst)
+        db.add(existing)
+        db.commit()
+        db.refresh(existing)
+    if not db.query(models.OrganizationMembership).filter_by(user_id=existing.id, organization_id=models.LEGACY_ORG_ID).first():
+        db.add(models.OrganizationMembership(
+            user_id=existing.id,
+            organization_id=models.LEGACY_ORG_ID,
+            role="analyst",
+            status="active",
+        ))
         db.commit()
     db.close()
 
@@ -67,7 +82,7 @@ def analyst_token(client):
 
 @pytest.fixture
 def analyst_headers(analyst_token):
-    return {"Authorization": f"Bearer {analyst_token}"}
+    return {"Authorization": f"Bearer {analyst_token}", "X-Organization-ID": models.LEGACY_ORG_ID}
 
 
 # ==============================================================================
@@ -261,23 +276,23 @@ class TestCredentialVault:
     def test_aes_256_gcm_roundtrip(self, test_db):
         """Stored secret is encrypted and deciphers to exact plaintext."""
         raw_secret = "AIzaSyD-live-test-gemini-key-987654321"
-        cred = vault.store_secret(test_db, "gemini", raw_secret, user="admin_user")
+        cred = vault.store_secret(test_db, "gemini", raw_secret, user="admin_user", organization_id=models.LEGACY_ORG_ID)
         assert cred.provider == "gemini"
         assert cred.ciphertext != raw_secret
         assert cred.ciphertext != ""
         assert len(base64.b64decode(cred.nonce)) == 12
 
-        decrypted = vault.retrieve_secret(test_db, "gemini")
+        decrypted = vault.retrieve_secret(test_db, "gemini", organization_id=models.LEGACY_ORG_ID)
         assert decrypted == raw_secret
 
     def test_unique_nonce_per_encryption(self, test_db):
         """Repeated encryption of identical plaintext produces different nonces and ciphertexts."""
         secret = "sk-ant-api03-identical-plaintext-secret-12345"
-        cred1 = vault.store_secret(test_db, "anthropic", secret, user="admin_user")
+        cred1 = vault.store_secret(test_db, "anthropic", secret, user="admin_user", organization_id=models.LEGACY_ORG_ID)
         nonce1 = cred1.nonce
         cipher1 = cred1.ciphertext
 
-        cred2 = vault.store_secret(test_db, "anthropic", secret, user="admin_user")
+        cred2 = vault.store_secret(test_db, "anthropic", secret, user="admin_user", organization_id=models.LEGACY_ORG_ID)
         nonce2 = cred2.nonce
         cipher2 = cred2.ciphertext
 
@@ -286,7 +301,7 @@ class TestCredentialVault:
 
     def test_decryption_fails_with_wrong_kek_or_tampered_ciphertext(self, test_db):
         """Tampered ciphertext or incorrect KEK causes GCM authentication tag failure."""
-        vault.store_secret(test_db, "claude", "sk-ant-test-secret-value-123", user="admin")
+        vault.store_secret(test_db, "claude", "sk-ant-test-secret-value-123", user="admin", organization_id=models.LEGACY_ORG_ID)
         cred = test_db.query(models.VaultCredential).filter(models.VaultCredential.provider == "claude").first()
 
         # Decrypt with wrong KEK
@@ -310,9 +325,9 @@ class TestCredentialVault:
     def test_vault_status_never_exposes_plaintext(self, test_db):
         """Vault status returns masked preview and configuration flags, never plaintext keys."""
         secret = "AIzaSyD-unmasked-gemini-secret-token"
-        vault.store_secret(test_db, "gemini", secret, user="admin")
+        vault.store_secret(test_db, "gemini", secret, user="admin", organization_id=models.LEGACY_ORG_ID)
 
-        status_dict = vault.get_vault_status(test_db)
+        status_dict = vault.get_vault_status(test_db, organization_id=models.LEGACY_ORG_ID)
         assert "gemini" in status_dict
         gemini_info = status_dict["gemini"]
         assert gemini_info["configured"] is True
@@ -358,8 +373,8 @@ class TestCredentialVault:
     def test_vault_audit_logging_no_leakage(self, test_db):
         """Audit log records vault lifecycle actions without containing raw secrets."""
         secret_raw = "super-secret-sensitive-api-token-999"
-        vault.store_secret(test_db, "virustotal", secret_raw, user="secops_admin")
-        vault.delete_secret(test_db, "virustotal", user="secops_admin")
+        vault.store_secret(test_db, "virustotal", secret_raw, user="secops_admin", organization_id=models.LEGACY_ORG_ID)
+        vault.delete_secret(test_db, "virustotal", user="secops_admin", organization_id=models.LEGACY_ORG_ID)
 
         audit_entries = (
             test_db.query(models.AuditLog)
@@ -466,7 +481,7 @@ class TestConfigRouterSecurity:
         assert res.status_code == 200
 
         # Retrieve secret from vault
-        retrieved = vault.retrieve_secret(test_db, "gemini")
+        retrieved = vault.retrieve_secret(test_db, "gemini", organization_id=models.LEGACY_ORG_ID)
         assert retrieved == new_secret
 
         # Ensure .env was not modified to write this secret

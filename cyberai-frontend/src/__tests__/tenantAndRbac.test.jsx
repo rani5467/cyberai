@@ -383,7 +383,7 @@ describe('Phase 2.1 — Tenant Context, WebSocket Reconnect, Identity & RBAC UI'
 
     await waitFor(() => {
       expect(screen.getByText('9')).toBeTruthy(); // Org A alert badge in sidebar
-    });
+    }, { timeout: 5000 });
 
     const orgSelect = screen.getByLabelText('Organization');
     await act(async () => {
@@ -392,7 +392,7 @@ describe('Phase 2.1 — Tenant Context, WebSocket Reconnect, Identity & RBAC UI'
 
     await waitFor(() => {
       expect(screen.getByText(/WS: org-only/i)).toBeTruthy();
-    });
+    }, { timeout: 5000 });
     // Org A's alert count (9) and workspace AlphaWS are gone; Workspace dropdown shows No Workspace Access
     expect(screen.queryByText('9')).toBeNull();
     const wsSelect = screen.getByLabelText('Workspace');

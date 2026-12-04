@@ -1,7 +1,21 @@
-import pytest
 import os
+import shutil
+import socket
+import pytest
 from fastapi.testclient import TestClient
 from app.main import app
+
+
+def _juice_shop_reachable() -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", 3000), timeout=1.0):
+            return True
+    except OSError:
+        return False
+
+
+def _has_cli(*bins: str) -> bool:
+    return all(shutil.which(b) is not None for b in bins)
 
 
 @pytest.fixture
@@ -9,6 +23,10 @@ def auth_client(admin_token):
     return TestClient(app, headers={"Authorization": f"Bearer {admin_token}"})
 
 
+@pytest.mark.skipif(
+    not _has_cli("subfinder", "wafw00f", "sherlock"),
+    reason="External OSINT CLI tools (subfinder/wafw00f/sherlock) not installed on runner",
+)
 def test_osint_sources_catalog(auth_client):
     """Verify that OSINT sources endpoint discovers all installed production tools."""
     resp = auth_client.get("/api/v1/osint/sources")
@@ -31,6 +49,10 @@ def test_osint_sources_catalog(auth_client):
     assert sources["browser_agent"]["available"] is True
 
 
+@pytest.mark.skipif(
+    not _juice_shop_reachable(),
+    reason="OWASP Juice Shop is not running on 127.0.0.1:3000",
+)
 def test_osint_browser_agent_real_crawl(auth_client):
     """Verify real headless Chromium crawling against local web application."""
     resp = auth_client.post("/api/v1/osint/browse", json={
@@ -53,6 +75,10 @@ def test_osint_browser_agent_real_crawl(auth_client):
     assert len(data["api_requests"]) > 0
 
 
+@pytest.mark.skipif(
+    not _has_cli("wafw00f") or not _juice_shop_reachable(),
+    reason="wafw00f binary or OWASP Juice Shop on 127.0.0.1:3000 not available",
+)
 def test_osint_waf_fingerprinting(auth_client):
     """Verify real wafw00f fingerprinting via OSINT API."""
     resp = auth_client.post("/api/v1/osint/waf", json={
@@ -64,6 +90,10 @@ def test_osint_waf_fingerprinting(auth_client):
     assert "WAFW00F" in data["detection"] or "Checking" in data["detection"] or "is behind" in data["detection"] or "No WAF" in data["detection"]
 
 
+@pytest.mark.skipif(
+    not _has_cli("sherlock"),
+    reason="sherlock CLI tool not installed on runner",
+)
 def test_osint_sherlock_identity_hunt(auth_client):
     """Verify real sherlock identity correlation."""
     resp = auth_client.post("/api/v1/osint/identities", json={
@@ -78,6 +108,10 @@ def test_osint_sherlock_identity_hunt(auth_client):
     assert any("github.com/torvalds" in p.lower() for p in data["profiles"])
 
 
+@pytest.mark.skipif(
+    not _juice_shop_reachable(),
+    reason="OWASP Juice Shop is not running on 127.0.0.1:3000",
+)
 def test_osint_full_mission_orchestration(auth_client):
     """Verify autonomous end-to-end OSINT mission with browser crawl and DNS."""
     resp = auth_client.post("/api/v1/osint/mission", json={

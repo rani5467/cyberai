@@ -2,7 +2,7 @@
 
 > **Audit Execution Date**: November 19, 2026  
 > **Auditor Role**: QA & Verification Architecture Team  
-> **Repository Commit**: [`de9a6de5b4a1fba1af4440d20e127f3c56a4fa89`](file:///home/kam/Desktop/files%20(6))  
+> **Repository Commit**: `de9a6de5b4a1fba1af4440d20e127f3c56a4fa89`  
 > **Branch**: `main`  
 > **Execution Status**: **PARTIALLY PASSING / RECONCILED WITH KNOWN REGRESSIONS**
 

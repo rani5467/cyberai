@@ -245,9 +245,27 @@ class TestRunMissionPlanRedaction:
                     "stdout": "bandit0-flag", "stderr": "",
                     "output": "bandit0-flag"}
 
+        async def fake_observe(*args, **kwargs):
+            return []
+
+        async def fake_reflect(self, state):
+            state.status = "complete"
+            state.stopped_reason = "test_complete"
+            return True
+
+        async def fake_gv(*args, **kwargs):
+            return None
+
+        async def fake_air(*args, **kwargs):
+            return "Mission completed."
+
         with patch.object(planner_mod, "HITL_APPROVAL_REQUIRED", False), \
                 patch("app.api.ws.broadcast", fake_broadcast), \
-                patch("app.nexus.planner.exec_gate", fake_exec_gate):
+                patch("app.nexus.planner.exec_gate", fake_exec_gate), \
+                patch("app.nexus.planner.observe", fake_observe), \
+                patch.object(planner_mod.Planner, "reflect", fake_reflect), \
+                patch("app.nexus.planner.generate_validated", fake_gv), \
+                patch("app.nexus.planner.generate_ai_response", fake_air):
             result = await planner_mod.run_mission(
                 goal="bandit", target="bandit.labs.overthewire.org",
                 initial_state=state)
@@ -394,7 +412,7 @@ class TestAuditRedaction:
         def fake_session():
             return fake_db
 
-        with patch.object(audit, "SessionLocal", fake_session):
+        with patch.object(audit._db_session, "SessionLocal", fake_session):
             audit.audit_event("tester", "exec:planner:sshpass", {
                 "argv": ["sshpass", "-p", SECRET, "ssh", "h"],
                 "target": "h", "decision": "allow"})
@@ -411,7 +429,7 @@ class TestAuditRedaction:
         def fake_session():
             return fake_db
 
-        with patch.object(audit, "SessionLocal", fake_session):
+        with patch.object(audit._db_session, "SessionLocal", fake_session):
             audit.audit_event("tester", "exec:planner:sshpass", {
                 "argv": ["sshpass", "-p" + SECRET, "ssh", "h"],
                 "target": "h", "decision": "allow"})

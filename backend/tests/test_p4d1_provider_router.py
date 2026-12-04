@@ -272,6 +272,9 @@ def test_p4c_run_mission_loop_still_works(monkeypatch):
     monkeypatch.setattr("app.nexus.planner.route_task",
                         lambda *a, **kw: type("D", (), {"model": "e2b"})())
     monkeypatch.setattr("app.nexus.planner.get_model_name", lambda m: "test-model")
+    async def fake_observe(*a, **kw):
+        return []
+    monkeypatch.setattr("app.nexus.planner.observe", fake_observe)
     # Suppress P47 bootstrap so only the queued nmap step executes.
     monkeypatch.setattr("app.nexus.planner.cheap_validation_probe",
                         lambda state: None)
@@ -328,6 +331,9 @@ def test_model_selection_recorded_in_mission_state(monkeypatch):
     monkeypatch.setattr("app.nexus.planner.route_task",
                         lambda *a, **kw: type("D", (), {"model": "e2b"})())
     monkeypatch.setattr("app.nexus.planner.get_model_name", lambda m: "test-model")
+    async def fake_observe(*a, **kw):
+        return []
+    monkeypatch.setattr("app.nexus.planner.observe", fake_observe)
     captured = {}
 
     planner = MissionPlanner()

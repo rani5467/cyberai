@@ -209,6 +209,7 @@ class ReportGenerator:
 
     def generate_html(self) -> str:
         md = self.generate_markdown()
+        html_body = md.replace('\n', '<br>\n')
         html = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -231,7 +232,7 @@ th {{ background: #1a1a2e; color: white; }}
 </style>
 </head>
 <body>
-{md.replace('\n', '<br>\n')}
+{html_body}
 </body>
 </html>"""
         return html

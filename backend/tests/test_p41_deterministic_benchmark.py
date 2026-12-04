@@ -105,7 +105,7 @@ def test_default_shop_plan_is_valid():
     assert isinstance(plan, MissionPlan)
     assert len(plan.steps) >= 4
     for s in plan.steps:
-        assert s.tool in {"curl", "local_http_fetch"}
+        assert s.tool in {"curl", "local_http_fetch", "browser_observe"}
         assert "127.0.0.1:3000" in s.command
 
 

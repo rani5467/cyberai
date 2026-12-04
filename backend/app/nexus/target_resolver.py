@@ -392,6 +392,18 @@ def resolve_target_pipeline(declared_target: Optional[str], goal: str = "") -> R
             reconciled_host = remote_candidate.host
             reconciled_port = remote_candidate.port
             reconciled_proto = remote_candidate.protocol
+            reconciled_user = remote_candidate.user
+            reconciled_pass = remote_candidate.password
+            for c in parsed_candidates:
+                if c.host == reconciled_host:
+                    if c.port and not reconciled_port:
+                        reconciled_port = c.port
+                    if c.user and not reconciled_user:
+                        reconciled_user = c.user
+                    if c.password and not reconciled_pass:
+                        reconciled_pass = c.password
+                    if c.protocol in ("ssh",):
+                        reconciled_proto = c.protocol
             authorized_hosts.add(reconciled_host)
         else:
             unresolved = True
@@ -469,6 +481,8 @@ def resolve_target_pipeline(declared_target: Optional[str], goal: str = "") -> R
                 reconciled_host = remote_candidate.host
                 reconciled_port = remote_candidate.port
                 reconciled_proto = remote_candidate.protocol
+                reconciled_user = remote_candidate.user
+                reconciled_pass = remote_candidate.password
                 authorized_hosts.add(reconciled_host)
             else:
                 # Truly generic — localhost is the legitimate target.

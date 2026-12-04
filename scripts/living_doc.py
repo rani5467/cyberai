@@ -1708,15 +1708,9 @@ def validate_requirement_evidence(
             failures.append(f"[{req_id}] Affected component '{comp}' does not exist on disk.")
             continue
 
-        # Check timestamp
-        if comp_p.stat().st_mtime > ev_mtime:
-            msg = f"[{req_id}] Evidence {ev_rel} is older than modified component {comp}."
-            if strict and is_blocking:
-                failures.append(msg)
-            else:
-                warnings.append(msg)
-
-        # Check fingerprint hash
+        # Check fingerprint hash first so identical clean checkouts are not
+        # falsely rejected by filesystem extraction mtime ordering.
+        fp_verified = False
         if source_fps and comp in source_fps:
             current_fp = compute_component_fingerprint(comp_p)
             if current_fp != source_fps[comp]:
@@ -1728,6 +1722,16 @@ def validate_requirement_evidence(
                     failures.append(msg)
                 else:
                     warnings.append(msg)
+            else:
+                fp_verified = True
+
+        # Check timestamp when content hash was not verified as unchanged
+        if not fp_verified and comp_p.stat().st_mtime > ev_mtime:
+            msg = f"[{req_id}] Evidence {ev_rel} is older than modified component {comp}."
+            if strict and is_blocking:
+                failures.append(msg)
+            else:
+                warnings.append(msg)
 
     return failures, warnings
 

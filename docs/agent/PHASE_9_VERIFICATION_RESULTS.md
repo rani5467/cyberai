@@ -224,7 +224,7 @@ $ cd cyberai-frontend && npx tsc --noEmit
 
 ## 3. Tooling Intentional Failure Battery Results
 
-Executed via [`scratch/test_phase9_tooling_audit.py`](file:///home/kam/.gemini/antigravity/brain/4a8360ae-979f-4ae9-a07b-39689662bfef/scratch/test_phase9_tooling_audit.py):
+Executed via `scratch/test_phase9_tooling_audit.py`:
 - **Command:** `python3 test_phase9_tooling_audit.py`
 - **Exit Code:** `0`
 - **Execution Time:** `0.339s`

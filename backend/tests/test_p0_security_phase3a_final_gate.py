@@ -43,6 +43,13 @@ def clean_vault_state():
     vault.set_kms_provider(vault.LocalKmsKeyProvider())
 
 
+def _seed_legacy_org(db):
+    org = db.query(models.Organization).filter_by(id=models.LEGACY_ORG_ID).first()
+    if not org:
+        db.add(models.Organization(id=models.LEGACY_ORG_ID, slug="legacy", name="Legacy Organization"))
+        db.commit()
+
+
 @pytest.fixture
 def in_memory_db():
     """Create an isolated SQLite database session for vault tests."""
@@ -50,6 +57,7 @@ def in_memory_db():
     models.Base.metadata.create_all(engine)
     Session = sessionmaker(bind=engine)
     session = Session()
+    _seed_legacy_org(session)
     try:
         yield session
     finally:
@@ -70,7 +78,7 @@ class TestTask1ConcurrentWritesDuringRotation:
         vault.set_kms_provider(provider)
 
         # 1. Credential created immediately before rotation (Version 1)
-        cred1 = vault.store_secret(in_memory_db, "openai", "sk-proj-openai-live-key", user="admin")
+        cred1 = vault.store_secret(in_memory_db, "openai", "sk-proj-openai-live-key", user="admin", organization_id=models.LEGACY_ORG_ID)
         assert cred1.key_version == 1
 
         # 2. Execute rotation to Version 2
@@ -80,7 +88,7 @@ class TestTask1ConcurrentWritesDuringRotation:
         # 3. Verify upgraded to Version 2 and decryptable
         in_memory_db.refresh(cred1)
         assert cred1.key_version == 2
-        assert vault.retrieve_secret(in_memory_db, "openai") == "sk-proj-openai-live-key"
+        assert vault.retrieve_secret(in_memory_db, "openai", organization_id=models.LEGACY_ORG_ID) == "sk-proj-openai-live-key"
 
     def test_credential_creation_during_reencryption(self, in_memory_db):
         """A credential created concurrently during the re-encryption loop is caught up and verified."""
@@ -93,7 +101,7 @@ class TestTask1ConcurrentWritesDuringRotation:
         vault.set_kms_provider(provider)
 
         # Existing credential
-        cred_orig = vault.store_secret(in_memory_db, "gemini", "sk-gemini-existing-123")
+        cred_orig = vault.store_secret(in_memory_db, "gemini", "sk-gemini-existing-123", organization_id=models.LEGACY_ORG_ID)
         assert cred_orig.key_version == 1
 
         # Simulate concurrent write happening during re-encryption
@@ -110,7 +118,7 @@ class TestTask1ConcurrentWritesDuringRotation:
                 if urandom_12_count == 2 and not concurrent_inserted:
                     concurrent_inserted = True
                     with patch("os.urandom", side_effect=original_urandom):
-                        vault.store_secret(in_memory_db, "deepseek", "sk-deepseek-concurrent")
+                        vault.store_secret(in_memory_db, "deepseek", "sk-deepseek-concurrent", organization_id=models.LEGACY_ORG_ID)
             return res
 
         # Run rotation with catch-up loop active
@@ -124,8 +132,8 @@ class TestTask1ConcurrentWritesDuringRotation:
         assert len(all_creds) == 2
         for c in all_creds:
             assert c.key_version == 2
-        assert vault.retrieve_secret(in_memory_db, "gemini") == "sk-gemini-existing-123"
-        assert vault.retrieve_secret(in_memory_db, "deepseek") == "sk-deepseek-concurrent"
+        assert vault.retrieve_secret(in_memory_db, "gemini", organization_id=models.LEGACY_ORG_ID) == "sk-gemini-existing-123"
+        assert vault.retrieve_secret(in_memory_db, "deepseek", organization_id=models.LEGACY_ORG_ID) == "sk-deepseek-concurrent"
 
     def test_credential_creation_after_db_commit_before_active_version_promotion(self, in_memory_db):
         """A credential created after initial DB commit but before active version promotion is caught up."""
@@ -138,17 +146,17 @@ class TestTask1ConcurrentWritesDuringRotation:
         vault.set_kms_provider(provider)
 
         # 1. Existing credential rotated to v2
-        vault.store_secret(in_memory_db, "anthropic", "sk-ant-claude-key")
+        vault.store_secret(in_memory_db, "anthropic", "sk-ant-claude-key", organization_id=models.LEGACY_ORG_ID)
         vault.rotate_vault_keys(in_memory_db, key_v1, key_v2, target_version=2)
 
         # 2. Before version promotion, another request writes using active version 1
         with patch.dict(os.environ, {"AEGISCORE_VAULT_ACTIVE_KEY_VERSION": "1"}):
-            cred_late = vault.store_secret(in_memory_db, "grok", "sk-xai-grok-late-key")
+            cred_late = vault.store_secret(in_memory_db, "grok", "sk-xai-grok-late-key", organization_id=models.LEGACY_ORG_ID)
             assert cred_late.key_version == 1
 
         # Both keys remain decryptable in the transition window
-        assert vault.retrieve_secret(in_memory_db, "anthropic") == "sk-ant-claude-key"
-        assert vault.retrieve_secret(in_memory_db, "grok") == "sk-xai-grok-late-key"
+        assert vault.retrieve_secret(in_memory_db, "anthropic", organization_id=models.LEGACY_ORG_ID) == "sk-ant-claude-key"
+        assert vault.retrieve_secret(in_memory_db, "grok", organization_id=models.LEGACY_ORG_ID) == "sk-xai-grok-late-key"
 
         # 3. Catch-up rotation processes the late credential
         catchup_res = vault.catch_up_vault_rotation(in_memory_db, key_v1, key_v2, target_version=2)
@@ -158,7 +166,7 @@ class TestTask1ConcurrentWritesDuringRotation:
         # Postflight verification confirms 0 live credentials at Version 1
         in_memory_db.refresh(cred_late)
         assert cred_late.key_version == 2
-        assert vault.retrieve_secret(in_memory_db, "grok") == "sk-xai-grok-late-key"
+        assert vault.retrieve_secret(in_memory_db, "grok", organization_id=models.LEGACY_ORG_ID) == "sk-xai-grok-late-key"
 
     def test_concurrent_updates_to_existing_credentials(self, in_memory_db):
         """Concurrent update to an existing credential preserves latest secret and upgrades to Version 2."""
@@ -171,10 +179,10 @@ class TestTask1ConcurrentWritesDuringRotation:
         vault.set_kms_provider(provider)
 
         # Store initial secret
-        vault.store_secret(in_memory_db, "openai", "sk-old-openai-secret")
+        vault.store_secret(in_memory_db, "openai", "sk-old-openai-secret", organization_id=models.LEGACY_ORG_ID)
 
         # Update credential with new secret before rotation pass concludes
-        vault.store_secret(in_memory_db, "openai", "sk-updated-openai-secret")
+        vault.store_secret(in_memory_db, "openai", "sk-updated-openai-secret", organization_id=models.LEGACY_ORG_ID)
 
         # Rotate to Version 2
         vault.rotate_vault_keys(in_memory_db, key_v1, key_v2, target_version=2)
@@ -182,7 +190,7 @@ class TestTask1ConcurrentWritesDuringRotation:
         # Decryption confirms the updated secret was preserved and re-encrypted to Version 2
         cred = in_memory_db.query(models.VaultCredential).filter_by(provider="openai").first()
         assert cred.key_version == 2
-        assert vault.retrieve_secret(in_memory_db, "openai") == "sk-updated-openai-secret"
+        assert vault.retrieve_secret(in_memory_db, "openai", organization_id=models.LEGACY_ORG_ID) == "sk-updated-openai-secret"
 
     def test_failed_rotation_with_pending_writes(self, in_memory_db):
         """Failed rotation transaction rolls back cleanly without corrupting concurrent or pending writes."""
@@ -193,7 +201,7 @@ class TestTask1ConcurrentWritesDuringRotation:
         provider.register_key(1, key_v1)
         vault.set_kms_provider(provider)
 
-        vault.store_secret(in_memory_db, "virustotal", "vt-api-key-12345")
+        vault.store_secret(in_memory_db, "virustotal", "vt-api-key-12345", organization_id=models.LEGACY_ORG_ID)
 
         # Rotation fails closed immediately
         with pytest.raises(ValueError, match="Both old_kek and new_kek must be exactly 32 bytes"):
@@ -202,7 +210,7 @@ class TestTask1ConcurrentWritesDuringRotation:
         # Pending writes and existing credentials remain intact and decryptable
         cred = in_memory_db.query(models.VaultCredential).filter_by(provider="virustotal").first()
         assert cred.key_version == 1
-        assert vault.retrieve_secret(in_memory_db, "virustotal") == "vt-api-key-12345"
+        assert vault.retrieve_secret(in_memory_db, "virustotal", organization_id=models.LEGACY_ORG_ID) == "vt-api-key-12345"
 
     def test_successful_catchup_and_final_verification(self, in_memory_db):
         """Multiple credentials caught up and verified before retirement approval."""
@@ -215,9 +223,9 @@ class TestTask1ConcurrentWritesDuringRotation:
         vault.set_kms_provider(provider)
 
         # Create 3 credentials at Version 1
-        vault.store_secret(in_memory_db, "gemini", "gemini-secret-1")
-        vault.store_secret(in_memory_db, "claude", "claude-secret-2")
-        vault.store_secret(in_memory_db, "openrouter", "openrouter-secret-3")
+        vault.store_secret(in_memory_db, "gemini", "gemini-secret-1", organization_id=models.LEGACY_ORG_ID)
+        vault.store_secret(in_memory_db, "claude", "claude-secret-2", organization_id=models.LEGACY_ORG_ID)
+        vault.store_secret(in_memory_db, "openrouter", "openrouter-secret-3", organization_id=models.LEGACY_ORG_ID)
 
         # Catch-up migration upgrades all to Version 2
         res = vault.catch_up_vault_rotation(in_memory_db, key_v1, key_v2, target_version=2)
@@ -236,7 +244,7 @@ class TestTask1ConcurrentWritesDuringRotation:
         provider.register_key(1, key_v1)
         vault.set_kms_provider(provider)
 
-        vault.store_secret(in_memory_db, "openai", "sk-initial-key")
+        vault.store_secret(in_memory_db, "openai", "sk-initial-key", organization_id=models.LEGACY_ORG_ID)
 
         # Enable maintenance mode
         vault.set_vault_maintenance_mode(True, "Automated key rotation fence")
@@ -244,16 +252,16 @@ class TestTask1ConcurrentWritesDuringRotation:
 
         # Mutation attempts must be rejected with VaultMaintenanceError
         with pytest.raises(vault.VaultMaintenanceError, match="in maintenance mode"):
-            vault.store_secret(in_memory_db, "anthropic", "sk-blocked-attempt")
+            vault.store_secret(in_memory_db, "anthropic", "sk-blocked-attempt", organization_id=models.LEGACY_ORG_ID)
 
         with pytest.raises(vault.VaultMaintenanceError, match="in maintenance mode"):
-            vault.delete_secret(in_memory_db, "openai")
+            vault.delete_secret(in_memory_db, "openai", organization_id=models.LEGACY_ORG_ID)
 
         # Disable maintenance mode allows writes to resume
         vault.set_vault_maintenance_mode(False)
         assert vault.is_vault_maintenance_mode() is False
 
-        res = vault.store_secret(in_memory_db, "anthropic", "sk-allowed-after-fence")
+        res = vault.store_secret(in_memory_db, "anthropic", "sk-allowed-after-fence", organization_id=models.LEGACY_ORG_ID)
         assert res.provider == "anthropic"
 
     def test_rotation_lock_lifecycle(self, in_memory_db):
@@ -278,7 +286,7 @@ class TestTask2OldKeyRetirementCriteria:
         provider.register_key(2, key_v2)
         vault.set_kms_provider(provider)
 
-        vault.store_secret(in_memory_db, "openai", "sk-still-v1")
+        vault.store_secret(in_memory_db, "openai", "sk-still-v1", organization_id=models.LEGACY_ORG_ID)
 
         with patch.dict(os.environ, {"AEGISCORE_VAULT_ACTIVE_KEY_VERSION": "2"}):
             # Attempting to retire Version 1 must fail
@@ -313,7 +321,7 @@ class TestTask2OldKeyRetirementCriteria:
         vault.set_kms_provider(provider)
 
         # All credentials upgraded to v2 and active version is 2
-        vault.store_secret(in_memory_db, "openai", "sk-v1-key")
+        vault.store_secret(in_memory_db, "openai", "sk-v1-key", organization_id=models.LEGACY_ORG_ID)
         vault.rotate_vault_keys(in_memory_db, key_v1, key_v2, target_version=2)
 
         with patch.dict(os.environ, {"AEGISCORE_VAULT_ACTIVE_KEY_VERSION": "2"}):
@@ -332,7 +340,7 @@ class TestTask2OldKeyRetirementCriteria:
         vault.set_kms_provider(provider)
 
         # Upgrade all DB credentials to Version 2
-        vault.store_secret(in_memory_db, "gemini", "sk-gemini-val")
+        vault.store_secret(in_memory_db, "gemini", "sk-gemini-val", organization_id=models.LEGACY_ORG_ID)
         vault.rotate_vault_keys(in_memory_db, key_v1, key_v2, target_version=2)
 
         # Promote active version to 2

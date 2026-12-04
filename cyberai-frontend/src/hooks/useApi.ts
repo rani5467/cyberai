@@ -177,6 +177,7 @@ export function useApi(): UseApiReturn {
   const [wsConnected, setWsConnected] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
+  const mountedRef = useRef(true);
   const wsReconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingWsActionsRef = useRef<Array<{
     action: string;
@@ -424,6 +425,7 @@ export function useApi(): UseApiReturn {
   const tryConnect = useCallback(async (): Promise<boolean> => {
     try {
       await checkHealth();
+      if (!mountedRef.current || typeof window === 'undefined') return false;
       if (getToken()) {
         const savedPrefs = getSavedTenantPreference();
         const initialSelectors =
@@ -431,14 +433,18 @@ export function useApi(): UseApiReturn {
             ? { orgId: savedPrefs.orgId, wsId: savedPrefs.wsId }
             : {};
         const ok = await resolveTenantSession(initialSelectors, true);
+        if (!mountedRef.current || typeof window === 'undefined') return false;
         if (ok) {
           await syncConfigFromBackend();
         }
       }
+      if (!mountedRef.current || typeof window === 'undefined') return false;
       setBackendOnline(true);
       return true;
     } catch {
-      setBackendOnline(false);
+      if (mountedRef.current && typeof window !== 'undefined') {
+        setBackendOnline(false);
+      }
       return false;
     }
   }, [resolveTenantSession, syncConfigFromBackend]);
@@ -583,6 +589,13 @@ export function useApi(): UseApiReturn {
   ]);
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
     tryConnect();
   }, [tryConnect]);
 
@@ -591,6 +604,7 @@ export function useApi(): UseApiReturn {
     if (!backendOnline || !user || user.isDemo) return;
     const interval = setInterval(async () => {
       const next = await refreshToken();
+      if (!mountedRef.current || typeof window === 'undefined') return;
       if (!next) {
         resetAuthAndTenantState(true);
       }

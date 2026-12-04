@@ -156,7 +156,8 @@ def test_planner_emits_aegis_telemetry_into_serialized_state(monkeypatch):
 
 def test_harness_snapshot_always_includes_aegis_telemetry():
     """The benchmark harness must always set the key (sentinel on failure)."""
-    sys.path.insert(0, "/home/kam/Desktop/files (6)")
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from benchmark import run_shop_ctf
 
     snap = run_shop_ctf._snapshot({})

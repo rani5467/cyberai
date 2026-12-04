@@ -7,7 +7,9 @@ import tempfile
 # var (not setdefault) - an ambient DATABASE_URL would otherwise point the
 # test engine at the real cyberai.db and the autouse drop_all fixture would
 # wipe it. Must be set before any app module reads config at import time.
-os.environ["DATABASE_URL"] = "sqlite:////tmp/aegiscore_test_cyberai.db"
+_env_db_url = os.environ.get("DATABASE_URL", "")
+if not (_env_db_url.startswith("sqlite:////tmp/") and "aegiscore_test_" in _env_db_url):
+    os.environ["DATABASE_URL"] = f"sqlite:////tmp/aegiscore_test_cyberai_{os.getpid()}.db"
 # Test isolation: force ChromaDB / NEXUS memory onto a disposable /tmp directory
 # before app.main / app.core.config / app.nexus.memory are imported.
 _TEST_NEXUS_MEMORY_DIR = tempfile.mkdtemp(prefix="aegiscore_test_nexus_memory_")
@@ -19,6 +21,10 @@ os.environ["AEGISCORE_UNRESTRICTED_MODE"] = "false"
 os.environ["HEXSTRIKE_UNRESTRICTED_MODE"] = "false"
 os.environ["AEGISCORE_DISABLE_BLOCKERS"] = "false"
 os.environ["HITL_APPROVAL_REQUIRED"] = "true"
+os.environ["AEGISCORE_STOP_TIME_BUDGET"] = "false"
+os.environ["AEGISCORE_NO_TIME_LIMIT"] = "false"
+os.environ["NEXUS_NO_TIME_LIMIT"] = "false"
+os.environ["NEXUS_MISSION_DURATION"] = "0"
 os.environ.setdefault("AEGISCORE_ENV", "test")
 
 import pytest
@@ -104,11 +110,29 @@ int main(int argc, char **argv) {
 
 
 @pytest.fixture(autouse=True)
-def legacy_vault_test_context(request):
-    """Explicit test fixture providing ambient TenantContext for legacy pre-multitenancy test suites.
+def reset_provider_router_guard():
+    """Reset shared ProviderRouter health/cooldown and rate-limiter state around every test."""
+    from app.services.provider_router import reset_router
+    from app.core.rate_limiter import limiter
+    reset_router()
+    try:
+        limiter.reset()
+    except Exception:
+        pass
+    yield
+    reset_router()
+    try:
+        limiter.reset()
+    except Exception:
+        pass
 
-    Isolates legacy test compatibility to the test harness without production fallbacks.
-    """
+
+@pytest.fixture(autouse=True)
+def legacy_vault_test_context(request):
+    """Ensure TenantContext isolation between tests while providing ambient context for legacy suites."""
+    from app.core.tenant_context import TenantContext, ContextLifecycle, current_tenant_ctx
+
+    clear_tok = current_tenant_ctx.set(None)
     legacy_modules = [
         "test_p0_security_phase3a.",
         "test_p0_security_phase3a13",
@@ -117,13 +141,26 @@ def legacy_vault_test_context(request):
         "test_p0_security_phase3a1",
         "test_persistent_security_memory.py",
         "test_p0_secret_redaction.py",
+        "test_p0_trust_boundary_and_runtime_acceptance.py",
+        "test_process_boundary_and_planner_audit.py",
+        "test_p3b_reflection.py",
+        "test_p42_validation_loop_fix.py",
         "test_evidence_trust_boundary_remediation.py",
         "test_p41_state_serialization.py",
         "test_p41_stop_reason.py",
         "test_p41_juice_shop_integration.py",
+        "test_architecture_hardening.py",
+        "test_p41_deterministic_benchmark.py",
+        "test_r0_reasoning_bugs.py",
+        "test_f11_concurrent_isolation.py",
+        "test_p4c_validation_priority.py",
+        "test_p4d1_provider_router.py",
+        "test_p42_synthetic_validator_dispatch.py",
+        "test_provider_failure_recovery.py",
+        "test_p16_investigation_fix.py",
+        "test_validator_authenticity_and_signing_audit.py",
     ]
     if any(m in request.node.nodeid for m in legacy_modules):
-        from app.core.tenant_context import TenantContext, ContextLifecycle, current_tenant_ctx
         lifecycle = ContextLifecycle(context_type="test")
         ctx = TenantContext(
             user_id=1,
@@ -141,8 +178,12 @@ def legacy_vault_test_context(request):
         finally:
             lifecycle.close(reason="test_cleanup")
             current_tenant_ctx.reset(token)
+            current_tenant_ctx.reset(clear_tok)
     else:
-        yield
+        try:
+            yield
+        finally:
+            current_tenant_ctx.reset(clear_tok)
 
 @pytest.fixture
 def db():
@@ -160,16 +201,47 @@ def client():
 def admin_token(client):
     from app.core import security
     db = SessionLocal()
-    existing = db.query(models.User).filter(models.User.username == "admin").first()
-    if not existing:
-        admin = models.User(
-            username="admin",
-            hashed_password=security.hash_password("admin123"),
-            role="admin", plan="enterprise", email="admin@cyberai.local"
-        )
-        db.add(admin)
+    try:
+        existing = db.query(models.User).filter(models.User.username == "admin").first()
+        if not existing:
+            existing = models.User(
+                username="admin",
+                hashed_password=security.hash_password("admin123"),
+                role="admin",
+                plan="enterprise",
+                email="admin@cyberai.local",
+                default_org_id=models.LEGACY_ORG_ID,
+                default_ws_id=models.LEGACY_WS_ID,
+            )
+            db.add(existing)
+            db.flush()
+        else:
+            if not existing.default_org_id:
+                existing.default_org_id = models.LEGACY_ORG_ID
+            if not existing.default_ws_id:
+                existing.default_ws_id = models.LEGACY_WS_ID
+        if not db.query(models.OrganizationMembership).filter(
+            models.OrganizationMembership.user_id == existing.id,
+            models.OrganizationMembership.organization_id == models.LEGACY_ORG_ID,
+        ).first():
+            db.add(models.OrganizationMembership(
+                user_id=existing.id,
+                organization_id=models.LEGACY_ORG_ID,
+                role="owner",
+                status="active",
+            ))
+        if not db.query(models.WorkspaceMembership).filter(
+            models.WorkspaceMembership.user_id == existing.id,
+            models.WorkspaceMembership.workspace_id == models.LEGACY_WS_ID,
+        ).first():
+            db.add(models.WorkspaceMembership(
+                user_id=existing.id,
+                workspace_id=models.LEGACY_WS_ID,
+                role="lead",
+            ))
         db.commit()
-    db.close()
+    finally:
+        db.close()
     response = client.post("/api/auth/login", data={
         "username": "admin",
         "password": "admin123",
@@ -178,7 +250,11 @@ def admin_token(client):
 
 @pytest.fixture
 def auth_headers(admin_token):
-    return {"Authorization": f"Bearer {admin_token}"}
+    return {
+        "Authorization": f"Bearer {admin_token}",
+        "X-Organization-ID": models.LEGACY_ORG_ID,
+        "X-Workspace-ID": models.LEGACY_WS_ID,
+    }
 
 
 def pytest_pyfunc_call(pyfuncitem):

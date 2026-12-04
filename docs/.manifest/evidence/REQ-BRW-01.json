@@ -2,20 +2,20 @@
   "requirement_id": "REQ-BRW-01",
   "verification_level": "integration",
   "verification_command": "python3 -m unittest backend/tests/test_browser_sidecar.py",
-  "executed_at": "2026-10-24T09:22:25.865351+00:00",
-  "source_revision": "de9a6de5b4a1fba1af4440d20e127f3c56a4fa89",
+  "executed_at": "2026-12-04T16:24:30.854290+00:00",
+  "source_revision": "7641c3a4be9d6fc246aa55bc765593fa37105957",
   "source_fingerprints": {
     "docker/browser-sidecar/Dockerfile": "17488c9a614806331d4c4377715c3fb16b7f4672027c7e60f7e54f40ce0f1220",
     "docker/browser-sidecar/sidecar_auth_proxy.py": "1dd8f0bd4f2faa268e9399a4b57e23452e54186c65133fca249b3d58cb45c499",
-    "backend/app/services/browser_agent.py": "b67c0ecf4e65da10054c8b67fcf7304ff8dc04f32dea12f44110a8f030804df0",
-    "docker-compose.yml": "ac763babc78b27c51ddabb5a537ee0ea2fad7edb8f0068a0094ea06ea541ef9f"
+    "backend/app/services/browser_agent.py": "850bf3747ea21793a228519a4d410df585555649fb2e71343d37b232c47b352b",
+    "docker-compose.yml": "adf5170ba2b008bfeb9de904a0492ee288850ddd7b0d85dd9b81bb8d41771c13"
   },
-  "duration_sec": 0.829,
+  "duration_sec": 0.938,
   "exit_code": 0,
   "status": "PASSED",
   "test_count": 8,
   "assertions_verified": true,
-  "output_summary": "---------------------------------------------------------------------- | Ran 8 tests in 0.413s | OK",
+  "output_summary": "---------------------------------------------------------------------- | Ran 8 tests in 0.556s | OK",
   "environment": {
     "os": "Linux",
     "python": "3.13"

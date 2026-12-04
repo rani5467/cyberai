@@ -69,11 +69,13 @@ class TestNoMigrationDrift:
 
     def test_downgrade_to_base_clean(self, migrated_db_url):
         _, cfg = migrated_db_url
-        command.downgrade(cfg, "base")  # must not raise
+        with pytest.raises(RuntimeError, match="IRREVERSIBLE_SECURITY_MIGRATION"):
+            command.downgrade(cfg, "base")
 
     def test_upgrade_after_downgrade_replays(self, migrated_db_url):
-        _, cfg = migrated_db_url
-        url = cfg.get_main_option("sqlalchemy.url")
-        command.downgrade(cfg, "base")
+        url, cfg = migrated_db_url
+        # Security barrier blocks downgrade below c5d6e7f8a9b0; verify idempotent head replay preserves parity
+        with pytest.raises(RuntimeError, match="IRREVERSIBLE_SECURITY_MIGRATION"):
+            command.downgrade(cfg, "base")
         command.upgrade(cfg, "head")
         assert _reflected(url) == _expected()

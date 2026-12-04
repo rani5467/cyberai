@@ -33,7 +33,7 @@ import secrets
 import shlex
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 logger = logging.getLogger(__name__)
 
@@ -2653,7 +2653,11 @@ def _candidate_from_item(item: EvidenceItem, fallback_target: str,
             _drop("error_status_not_injectable", surface=(path or ""), candidate=category)
             return None
 
-    if category in ("web_configuration", "web_authentication", "web_authorization") and sem_cls == SEMANTIC_BENIGN_OBSERVATION:
+    _has_bound_ep = bool(_bound_ep and _bound_ep != "/" and (
+        _bound_param
+        or any(k in _bound_ep.lower() for k in ("backup", "admin", "secret", "auth", "login", "search", "api", "rest"))
+    ))
+    if category in ("web_configuration", "web_authentication", "web_authorization") and sem_cls == SEMANTIC_BENIGN_OBSERVATION and not _has_bound_ep:
         _drop("semantic_evidence_not_vulnerability", surface=(path or getattr(item, "endpoint", "") or ""), candidate=category)
         return None
 
@@ -2999,8 +3003,11 @@ def confirmed_vulnerability(state: MissionState) -> Optional[Finding]:
       * the finding OR at least one of its bound evidence items carries
         a non-empty ``validator_id`` (RULE 3 validator provenance).
     """
+    from app.nexus.synthesis import NEVER_AUTO_CONFIRM_CATEGORIES
     for f in state.findings:
-        if f.validation_status != "confirmed" or f.category != "vulnerability":
+        if f.validation_status != "confirmed":
+            continue
+        if f.category != "vulnerability" and f.category in NEVER_AUTO_CONFIRM_CATEGORIES:
             continue
         if not _finding_has_proof_grade_evidence(f, state):
             continue

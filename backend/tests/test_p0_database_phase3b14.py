@@ -384,6 +384,10 @@ def test_postgresql_18_disposable_cluster_phase3b14():
 # Test 4: Live Database Verification & Accounting (Post-Migration)
 # ─────────────────────────────────────────────────────────────────────────────
 
+@pytest.mark.skipif(
+    os.environ.get("AEGISCORE_ALLOW_LIVE_DB_TEST") != "1",
+    reason="Live cyberai.db verification disabled unless AEGISCORE_ALLOW_LIVE_DB_TEST=1",
+)
 def test_live_database_schema_and_triggers_phase3b14():
     """Verify live cyberai.db has valid schema, zero FK errors, trg_workspace_immutable_org, and 6493 rows."""
     live_db_path = os.path.join(backend_dir, "cyberai.db")

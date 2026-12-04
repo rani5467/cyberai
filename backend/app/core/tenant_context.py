@@ -18,7 +18,7 @@ from typing import AsyncGenerator, Generator, Optional
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
-from app.api.auth import get_current_user
+from app.core.security import get_current_user
 from app.db import models
 from app.db.session import get_db
 

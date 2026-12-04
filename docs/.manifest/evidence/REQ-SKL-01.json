@@ -2,17 +2,17 @@
   "requirement_id": "REQ-SKL-01",
   "verification_level": "static",
   "verification_command": "python3 scripts/living_doc.py verify-skills",
-  "executed_at": "2026-10-24T09:22:25.865351+00:00",
-  "source_revision": "de9a6de5b4a1fba1af4440d20e127f3c56a4fa89",
+  "executed_at": "2026-12-04T19:55:06.797657+00:00",
+  "source_revision": "7514900f882a88716e976e8508da525d4f465d5c",
   "source_fingerprints": {
-    "backend/app/skills/": "6f617411e1cddd6aaf83d0a0cdd808566e606a197e072d0dcf50f2cea90d00b0"
+    "backend/app/skills/": "70789db8df5406b6d46ecadcee45bdc7deae31ad76d5bb482acac364d964f740"
   },
-  "duration_sec": 2.571,
+  "duration_sec": 2.279,
   "exit_code": 0,
   "status": "PASSED",
-  "test_count": 1,
+  "test_count": 0,
   "assertions_verified": true,
-  "output_summary": "<Pattern>[\\s]*((delete)|(exec)|(drop\\s*table)|(insert)|(shutdown)|(update))</Pattern> | /home/kam/Desktop/files (6)/backend/app/skills/performing-ransomware-tabletop-exercise/scripts/agent.py:22: SyntaxWarning: invalid escape sequence '\\s' | \"inject\": \"Ransomware has spread to 3 file servers. Active encryption observed on \\\\fs01\\shared. Lateral movement detected via PsExec.\",",
+  "output_summary": "<Pattern>[\\s]*((delete)|(exec)|(drop\\s*table)|(insert)|(shutdown)|(update))</Pattern> | /home/kam/Desktop/files (6)/backend/app/skills/performing-ransomware-tabletop-exercise/scripts/agent.py:22: SyntaxWarning: invalid escape sequence '\\s' | \"inject\": \"Ransomware has spread to 3 file servers. Active",
   "environment": {
     "os": "Linux",
     "python": "3.13"

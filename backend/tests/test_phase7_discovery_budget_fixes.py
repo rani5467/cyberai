@@ -253,6 +253,14 @@ class TestJsRouteExtraction:
                        == "http://127.0.0.1:3000/rest/user/login"]
         assert login_cands
         st.potential_findings = cands
+        # Baseline probe runs first (differential proof requires baseline 401/403 before SQLi bypass)
+        baseline_step = next_validation_step(st, login_cands[0])
+        assert baseline_step is not None
+        assert "wrong_pass__baseline" in (baseline_step.command or "")
+        baseline_step.outcome = {"http_status": 401}
+        baseline_step.status = "done"
+        st.steps.append(baseline_step)
+
         step = next_validation_step(st, login_cands[0])
         assert step is not None
         assert "-m POST" in step.command or "--method POST" in step.command
@@ -288,9 +296,12 @@ class TestAuthProbeTargetBinding:
         st = _mk_state()
         pf = _pf("web_configuration", self.ADMIN_URL)
         step = next_validation_step(st, pf)
-        if step is not None:
+        if step is not None and "application-configuration" in (step.command or ""):
             assert "--data" not in (step.command or "")
             assert "OR true--" not in (step.command or "")
+        elif step is not None:
+            # Authentication context acquisition redirects strictly to an auth login path, never /rest/admin/application-*
+            assert "application-" not in (step.command or "")
 
     def test_web_authentication_category_required_for_injection(self):
         """Even on an auth-classified URL, a NON-authentication category
@@ -317,11 +328,17 @@ class TestAuthProbeTargetBinding:
 
     def test_genuine_login_success_is_bypass_proof(self):
         from app.nexus.validation import validation_result_facts
+        tok = ".".join([
+            "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+            "eyJ1c2VySWQiOjEsImVtYWlsIjoiYUBiLmMifQ",
+            "4f8BqD_example_signature_token",
+        ])
         out = ('[local_http_fetch] POST '
                'http://127.0.0.1:3000/rest/user/login -> HTTP 200\n'
-               '{"authentication":{"token":"fake.jwt.value","umail":"a@b.c"}}')
+               f'{{"authentication":{{"token":"{tok}","umail":"a@b.c"}}}}')
         recs = validation_result_facts(out, "local_http_fetch", "s20",
-                                       auth_bypass_probe=True)
+                                       auth_bypass_probe=True,
+                                       baseline_rejected=True)
         assert any(r.get("type") == "auth_bypass_confirmed"
                    and "/rest/user/login" in (r.get("target") or "")
                    for r in recs)

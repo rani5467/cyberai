@@ -2,19 +2,19 @@
   "requirement_id": "REQ-FE-02",
   "verification_level": "integration",
   "verification_command": "cd cyberai-frontend && npm test -- --run",
-  "executed_at": "2026-10-24T09:22:25.865351+00:00",
-  "source_revision": "de9a6de5b4a1fba1af4440d20e127f3c56a4fa89",
+  "executed_at": "2026-12-04T20:15:37.010288+00:00",
+  "source_revision": "682fb9b5f976a9b22a3fa4438ff9fb0c947d4431",
   "source_fingerprints": {
-    "cyberai-frontend/src/App.tsx": "3b298f0f887a653375eb97e4404e002f057620f15ac946dd2a4363783e37da3c",
-    "cyberai-frontend/src/__tests__/e2eFlows.test.jsx": "4076cf618c1fdb5cd5e6e029f29970eddfd37393b878079257d95a4a73d80968",
+    "cyberai-frontend/src/App.tsx": "c28eca40abc48db7461a54ee51307025b3ab8d877ebdab2693252da97453168f",
+    "cyberai-frontend/src/__tests__/e2eFlows.test.jsx": "18da2bd1d81bd4034cc0175e23fdfd276eda14c0fa6294b1e9643a047abd36b3",
     "cyberai-frontend/src/__tests__/missionReducer.test.js": "7b6fe87e0dc2ba151830a5e666b46c9d49b6897b797f596825b720554a40dfba"
   },
-  "duration_sec": 11.242,
+  "duration_sec": 60.248,
   "exit_code": 0,
   "status": "PASSED",
-  "test_count": 7,
+  "test_count": 35,
   "assertions_verified": true,
-  "output_summary": "}); | /* assert on the output */ | This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act",
+  "output_summary": "please check the style of container, or the props width(100%) and height(100%), | or add a minWidth(0) or minHeight(undefined) or use aspect(undefined) to control the | height and width.",
   "environment": {
     "os": "Linux",
     "python": "3.13"

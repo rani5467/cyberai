@@ -448,7 +448,7 @@ TOOL_SPECS: Dict[str, ToolSpec] = {
                "-t": FlagSpec(takes_value=True),
                "-o": FlagSpec(takes_value=True, value_rule=_PATH_WRITE_ARG),
                "-f": FlagSpec(takes_value=True)},
-        positional=(_URL_RAW,),
+        positional=(_MISSION_URL_ARG,),
         max_positional=1),
     "trufflehog": ToolSpec(risk=RiskClass.SAFE_READ,
         flags={**_flags("git", "github", "filesystem", "directory", "--json", "--only-valid", "--fail"),
@@ -2842,6 +2842,29 @@ async def exec_gate(req: ExecRequest, *, callback: Optional[Callable] = None,
 
     if audit:
         audit_exec_event(vreq, decision="validate", hitl="none")
+
+    _inprocess_or_container_caps = (
+        "local_http_fetch",
+        "sandbox_python",
+        "http_request",
+        "browser_observe",
+        "tcp_interact",
+        "tcp_client",
+        "tcp_hex",
+    )
+    _is_container_iso = (
+        getattr(config, "AEGISCORE_CONTAINER_ISOLATION", False)
+        or os.environ.get("AEGISCORE_CONTAINER_ISOLATION", "").lower() in ("1", "true", "yes")
+        or os.environ.get("HEXSTRIKE_CONTAINER_ISOLATION", "").lower() in ("1", "true", "yes")
+    )
+    if _is_container_iso and vreq.argv and vreq.argv[0] not in _inprocess_or_container_caps:
+        _iso_err = (
+            f"Container isolation is enforced: host subprocess execution of {vreq.argv[0]!r} is prohibited. "
+            "Execute within isolated container using sandbox_python or an authorized in-process tool."
+        )
+        if audit:
+            audit_exec_event(vreq, decision="deny", hitl="none", error=_iso_err)
+        raise GateDenied(_iso_err)
 
     hitl_result = "none"
     from app.core.unrestricted import is_production_deployment

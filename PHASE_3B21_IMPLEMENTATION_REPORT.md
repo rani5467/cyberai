@@ -25,7 +25,7 @@ Under Phase 3B.2.1 Final Closure Gate, the remaining ContextVar trust-boundary a
    - Added Test 33 proving that a captured `TenantContext` reference is rejected by `validate()`, `get_current_tenant_context()`, and `get_validated_tenant_context()`, and that background jobs must revalidate user and membership state directly against `cyberai.db`.
 
 4. **Zero Live Database Modifications & Clean Regression:**
-   - Live SQLite database [backend/cyberai.db](file:///home/kam/Desktop/files (6)/backend/cyberai.db) remains untouched (`Nov 20 17:28`, Alembic head `c5d6e7f8a9b0`).
+   - Live SQLite database `backend/cyberai.db` remains untouched (`Nov 20 17:28`, Alembic head `c5d6e7f8a9b0`).
    - 33/33 TenantContext P0 tests, 3/3 authentication tests, and 11/11 database migration governance tests pass with 100% success rate.
    - Phase 3B.2.2 has not been started.
 

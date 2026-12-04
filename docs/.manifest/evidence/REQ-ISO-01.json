@@ -2,17 +2,17 @@
   "requirement_id": "REQ-ISO-01",
   "verification_level": "unit",
   "verification_command": "python3 -m unittest backend/tests/test_usq1_subprocess_cleanup.py backend/tests/test_usq1_remediation_regression.py",
-  "executed_at": "2026-10-24T09:22:25.865351+00:00",
-  "source_revision": "de9a6de5b4a1fba1af4440d20e127f3c56a4fa89",
+  "executed_at": "2026-12-04T16:24:28.998167+00:00",
+  "source_revision": "7641c3a4be9d6fc246aa55bc765593fa37105957",
   "source_fingerprints": {
-    "backend/app/services/subprocess_runner.py": "76b040f72e7c0f2677ae034ea06ace18725c31aabba96f332e596c222d964adf"
+    "backend/app/services/subprocess_runner.py": "a7ae364a62b4aa1534580b7fd2aa73adee811fecce6cfc32d6f2a4086e07fcb7"
   },
-  "duration_sec": 1.608,
+  "duration_sec": 1.598,
   "exit_code": 0,
   "status": "PASSED",
   "test_count": 6,
   "assertions_verified": true,
-  "output_summary": "---------------------------------------------------------------------- | Ran 6 tests in 1.507s | OK",
+  "output_summary": "---------------------------------------------------------------------- | Ran 6 tests in 1.506s | OK",
   "environment": {
     "os": "Linux",
     "python": "3.13"

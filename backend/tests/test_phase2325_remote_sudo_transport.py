@@ -184,9 +184,17 @@ class TestRemoteSudoTransportHardening:
                         "op_2325", "org-2325", "ws-2325", "m-2325-dual"
                     )
 
+                closed_fds = []
+                real_close = os.close
+
+                def _spy_close(fd):
+                    closed_fds.append(fd)
+                    return real_close(fd)
+
                 with patch.object(executor_mod, "exec_gate", side_effect=_hybrid_gate), \
                      patch.object(ssh_store, "request_credentials", side_effect=_fake_req_ssh), \
                      patch.object(sudo_store, "request_password", side_effect=_fake_req_sudo), \
+                     patch("app.services.subprocess_runner.os.close", side_effect=_spy_close), \
                      patch("app.services.subprocess_runner.asyncio.create_subprocess_exec", side_effect=_fake_create_subproc):
                     res = await executor_mod.shell_exec(
                         "ssh -tt -o StrictHostKeyChecking=no alice@10.0.0.5 'sudo id'",
@@ -201,11 +209,12 @@ class TestRemoteSudoTransportHardening:
                 assert sudo_secret not in res.stderr
                 assert ssh_store.host_credentials == {}
                 assert sudo_store.cached == {}
+                return closed_fds
             finally:
                 executor_mod.set_mission_id(None)
                 current_tenant_ctx.reset(tok)
 
-        asyncio.run(_run())
+        closed_fds = asyncio.run(_run())
 
         assert len(spawned_calls) == 1
         call = spawned_calls[0]
@@ -222,8 +231,7 @@ class TestRemoteSudoTransportHardening:
         assert call["fd_bytes"] == ssh_secret.encode("utf-8") + b"\n"
         assert bytes(call["proc"].stdin.chunks) == sudo_secret.encode("utf-8") + b"\n"
         assert call["proc"].stdin.closed is True
-        with pytest.raises(OSError):
-            os.fstat(call["pass_fds"][0])
+        assert call["pass_fds"][0] in closed_fds
 
         db = SessionLocal()
         try:
@@ -312,7 +320,7 @@ class TestRemoteSudoTransportHardening:
         asyncio.run(_run())
 
         # Audit records generated from rejected inputs must never persist plaintext secrets
-        with patch.object(audit, "SessionLocal") as mock_sl:
+        with patch.object(audit._db_session, "SessionLocal") as mock_sl:
             from unittest.mock import MagicMock
             fake_db = MagicMock()
             mock_sl.return_value = fake_db

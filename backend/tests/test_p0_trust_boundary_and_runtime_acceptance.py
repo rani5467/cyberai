@@ -155,8 +155,9 @@ class TestP0FailClosedConfirmation:
         """A tampered signature must be rejected by save_confirmed_finding and demoted in reports."""
         db_file = tmp_path / "tampered.db"
         db_url = f"sqlite:///{db_file}"
+        _backend_cwd = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"],
-                       env=dict(os.environ, DATABASE_URL=db_url), cwd="/home/kam/Desktop/files (6)/backend", check=True)
+                       env=dict(os.environ, DATABASE_URL=db_url), cwd=_backend_cwd, check=True)
 
         from sqlalchemy import create_engine
         from sqlalchemy.orm import sessionmaker
@@ -214,8 +215,9 @@ class TestP0FailClosedConfirmation:
         """On database commit failure, sync_mission_to_persistent_memory rolls back and reconciles state."""
         db_file = tmp_path / "commit_fail.db"
         db_url = f"sqlite:///{db_file}"
+        _backend_cwd = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"],
-                       env=dict(os.environ, DATABASE_URL=db_url), cwd="/home/kam/Desktop/files (6)/backend", check=True)
+                       env=dict(os.environ, DATABASE_URL=db_url), cwd=_backend_cwd, check=True)
 
         from sqlalchemy import create_engine
         from sqlalchemy.orm import sessionmaker
@@ -305,16 +307,24 @@ class TestP0FailClosedConfirmation:
         db_url = f"sqlite:///{db_file}"
         origin = "http://127.0.0.1:3000"
 
+        _backend_cwd = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"],
-                       env=dict(os.environ, DATABASE_URL=db_url), cwd="/home/kam/Desktop/files (6)/backend", check=True)
+                       env=dict(os.environ, DATABASE_URL=db_url), cwd=_backend_cwd, check=True)
 
         # Process A: attempts invalid confirmation and exits
         script_a = f"""
 import os, sys
 os.environ['DATABASE_URL'] = {repr(db_url)}
 from app.db.session import SessionLocal
+from app.db import models
+from app.core.tenant_context import TenantContext, ContextLifecycle, current_tenant_ctx
 from app.services.security_memory import get_or_create_target_profile, save_confirmed_finding
 
+current_tenant_ctx.set(TenantContext(
+    user_id=1, username='admin', organization_id=models.LEGACY_ORG_ID,
+    workspace_id=models.LEGACY_WS_ID, organization_role='owner',
+    workspace_role='lead', scope='workspace', lifecycle=ContextLifecycle(context_type='test')
+))
 db = SessionLocal()
 profile, _ = get_or_create_target_profile(db, {repr(origin)})
 # Invalid/unsigned record
@@ -323,21 +333,28 @@ res = save_confirmed_finding(db, profile.id, {repr(origin)}, {{'category': 'web_
 db.commit()
 db.close()
 """
-        subprocess.run([sys.executable, "-c", script_a], cwd="/home/kam/Desktop/files (6)/backend", check=True)
+        subprocess.run([sys.executable, "-c", script_a], cwd=_backend_cwd, check=True)
 
         # Process B: loads target memory and verifies zero findings
         script_b = f"""
 import os, sys, json
 os.environ['DATABASE_URL'] = {repr(db_url)}
 from app.db.session import SessionLocal
+from app.db import models
+from app.core.tenant_context import TenantContext, ContextLifecycle, current_tenant_ctx
 from app.services.security_memory import load_target_memory
 
+current_tenant_ctx.set(TenantContext(
+    user_id=1, username='admin', organization_id=models.LEGACY_ORG_ID,
+    workspace_id=models.LEGACY_WS_ID, organization_role='owner',
+    workspace_role='lead', scope='workspace', lifecycle=ContextLifecycle(context_type='test')
+))
 db = SessionLocal()
 mem = load_target_memory({repr(origin)}, db=db)
 db.close()
 print(json.dumps({{'count': len(mem['confirmed_findings'])}}))
 """
-        res_b = subprocess.run([sys.executable, "-c", script_b], cwd="/home/kam/Desktop/files (6)/backend", capture_output=True, text=True, check=True)
+        res_b = subprocess.run([sys.executable, "-c", script_b], cwd=_backend_cwd, capture_output=True, text=True, check=True)
         data = json.loads(res_b.stdout.strip().splitlines()[-1])
         assert data["count"] == 0, f"Expected 0 confirmed findings but found {data['count']}"
 
@@ -600,6 +617,12 @@ class TestP1ExecutionPolicyHardening:
     def test_sandbox_reachability_to_juice_shop(self):
         """Live container reaches Juice Shop via aegiscore-sandbox-net while public internet is unreachable."""
         import subprocess
+        import shutil
+        if not shutil.which("docker"):
+            pytest.skip("docker not installed in environment")
+        chk = subprocess.run(["docker", "ps", "-q", "-f", "name=juice-shop-bench"], capture_output=True, text=True)
+        if chk.returncode != 0 or not chk.stdout.strip():
+            pytest.skip("live juice-shop-bench container is not running in environment")
         # Check Juice Shop reachability via container
         cmd_target = [
             "docker", "run", "--rm",
@@ -644,8 +667,9 @@ class TestSigningKeyContinuity:
         origin = "http://127.0.0.1:3000"
         db_file = tmp_path / "cross_proc_sig.db"
         db_url = f"sqlite:///{db_file}"
+        _backend_cwd = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"],
-                       env=dict(os.environ, DATABASE_URL=db_url), cwd="/home/kam/Desktop/files (6)/backend", check=True)
+                       env=dict(os.environ, DATABASE_URL=db_url), cwd=_backend_cwd, check=True)
 
         record_file = tmp_path / "signed_record.json"
 
@@ -687,7 +711,7 @@ with open({repr(str(record_file))}, 'w') as f:
     json.dump(rec, f)
 print("SIGNED_OK")
 """
-        res_a = subprocess.run([sys.executable, "-c", script_a], cwd="/home/kam/Desktop/files (6)/backend", capture_output=True, text=True, check=True)
+        res_a = subprocess.run([sys.executable, "-c", script_a], cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))), capture_output=True, text=True, check=True)
         assert "SIGNED_OK" in res_a.stdout
 
         # Process B: Fresh process loads record and verifies signature
@@ -702,7 +726,7 @@ with open({repr(str(record_file))}) as f:
 is_valid = verify_record_signature(rec, candidate_id='cand-auth-1', target={repr(origin + '/rest/user/login')})
 print(json.dumps({{'is_valid': is_valid}}))
 """
-        res_b = subprocess.run([sys.executable, "-c", script_b], cwd="/home/kam/Desktop/files (6)/backend", capture_output=True, text=True, check=True)
+        res_b = subprocess.run([sys.executable, "-c", script_b], cwd=_backend_cwd, capture_output=True, text=True, check=True)
         data_b = json.loads(res_b.stdout.strip().splitlines()[-1])
         assert data_b["is_valid"] is True, "Process B failed to verify signature created by Process A"
 
@@ -711,8 +735,9 @@ print(json.dumps({{'is_valid': is_valid}}))
         origin = "http://127.0.0.1:3000"
         db_file = tmp_path / "tamper_sig.db"
         db_url = f"sqlite:///{db_file}"
+        _backend_cwd = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"],
-                       env=dict(os.environ, DATABASE_URL=db_url), cwd="/home/kam/Desktop/files (6)/backend", check=True)
+                       env=dict(os.environ, DATABASE_URL=db_url), cwd=_backend_cwd, check=True)
 
         record_file = tmp_path / "tampered_record.json"
 
@@ -755,7 +780,7 @@ with open({repr(str(record_file))}, 'w') as f:
     json.dump(rec, f)
 print("TAMPERED_WRITTEN")
 """
-        subprocess.run([sys.executable, "-c", script_a], cwd="/home/kam/Desktop/files (6)/backend", capture_output=True, text=True, check=True)
+        subprocess.run([sys.executable, "-c", script_a], cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))), capture_output=True, text=True, check=True)
 
         script_b = f"""
 import os, sys, json
@@ -768,7 +793,7 @@ with open({repr(str(record_file))}) as f:
 is_valid = verify_record_signature(rec, candidate_id='cand-auth-1', target={repr(origin + '/rest/user/login')})
 print(json.dumps({{'is_valid': is_valid}}))
 """
-        res_b = subprocess.run([sys.executable, "-c", script_b], cwd="/home/kam/Desktop/files (6)/backend", capture_output=True, text=True, check=True)
+        res_b = subprocess.run([sys.executable, "-c", script_b], cwd=_backend_cwd, capture_output=True, text=True, check=True)
         data_b = json.loads(res_b.stdout.strip().splitlines()[-1])
         assert data_b["is_valid"] is False, "Altered record unexpectedly passed verification in Process B"
 
@@ -792,8 +817,9 @@ class TestP2TestLedgerSemantics:
         """REFUTED tests are recorded as REFUTED and do not enter confirmed findings."""
         db_file = tmp_path / "ledger_refuted.db"
         db_url = f"sqlite:///{db_file}"
+        _backend_cwd = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"],
-                       env=dict(os.environ, DATABASE_URL=db_url), cwd="/home/kam/Desktop/files (6)/backend", check=True)
+                       env=dict(os.environ, DATABASE_URL=db_url), cwd=_backend_cwd, check=True)
 
         from sqlalchemy import create_engine
         from sqlalchemy.orm import sessionmaker
@@ -833,8 +859,9 @@ class TestP2TestLedgerSemantics:
         """TIMEOUT and FAILED tests retain exact status and do not suppress subsequent runs."""
         db_file = tmp_path / "ledger_timeout.db"
         db_url = f"sqlite:///{db_file}"
+        _backend_cwd = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"],
-                       env=dict(os.environ, DATABASE_URL=db_url), cwd="/home/kam/Desktop/files (6)/backend", check=True)
+                       env=dict(os.environ, DATABASE_URL=db_url), cwd=_backend_cwd, check=True)
 
         from sqlalchemy import create_engine
         from sqlalchemy.orm import sessionmaker

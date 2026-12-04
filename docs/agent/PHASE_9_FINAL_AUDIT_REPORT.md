@@ -31,7 +31,7 @@ Unlike previous feature or tooling phases, Phase 9 is an audit phase. Its purpos
 ### 2.1 Tooling Integrity Verification
 The living documentation tool [`scripts/living_doc.py`](file:///home/kam/Desktop/files%20(6)/scripts/living_doc.py) was audited for correctness, safety, performance, and failure handling.
 
-An empirical test battery ([`scratch/test_phase9_tooling_audit.py`](file:///home/kam/.gemini/antigravity/brain/4a8360ae-979f-4ae9-a07b-39689662bfef/scratch/test_phase9_tooling_audit.py)) was executed in isolated temporary git repositories, verifying 10 critical operational properties:
+An empirical test battery (`scratch/test_phase9_tooling_audit.py`) was executed in isolated temporary git repositories, verifying 10 critical operational properties:
 
 ```
 [Phase 9 Living Doc Tooling Battery] ──> Ran 10 tests in 0.339s ──> OK (100% Pass)

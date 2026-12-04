@@ -29,12 +29,12 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ hashFiles('backend/requirements.txt') }}
+          key: ${{ runner.os }}-pip-${{ hashFiles('requirements.txt') }}
 
       - name: Install Backend Dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r backend/requirements.txt
+          pip install -r requirements.txt
 
       - name: Gate 1 - Living Documentation PR Check (Strict)
         run: |
@@ -45,8 +45,12 @@ jobs:
           python3 -m unittest backend/tests/test_living_doc.py
 
       - name: Gate 3 - Auxiliary Router Authentication & Role Isolation Tests
+        env:
+          AEGISCORE_ENV: test
+          DATABASE_URL: sqlite:////tmp/aegiscore_gates_test.db
+          PYTHONDONTWRITEBYTECODE: "1"
         run: |
-          python3 -m unittest backend/tests/test_auxiliary_routers.py
+          python3 -B -m unittest backend/tests/test_auxiliary_routers.py
 
       - name: Gate 4 - Skill Playbook Static Compilation Verification
         run: |

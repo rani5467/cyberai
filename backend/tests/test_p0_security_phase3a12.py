@@ -41,8 +41,8 @@ class TestTask1MigrationCompatibility:
         db_file = tmp_path / "scenario_a.db"
         db_url = f"sqlite:///{db_file}"
 
-        # 1. Upgrade to head
-        res = run_alembic(["upgrade", "head"], db_url)
+        # 1. Upgrade to vault_credentials revision d9e4a2106c33 (pre-barrier)
+        res = run_alembic(["upgrade", "d9e4a2106c33"], db_url)
         assert res.returncode == 0, f"Alembic upgrade failed:\n{res.stderr}\n{res.stdout}"
 
         # Verify table and indexes exist
@@ -78,8 +78,8 @@ class TestTask1MigrationCompatibility:
         assert "vault_credentials" in insp.get_table_names()
         engine.dispose()
 
-        # 3. Upgrade to head (d9e4a2106c33) - MUST NOT fail with table already exists!
-        res_up = run_alembic(["upgrade", "head"], db_url)
+        # 3. Upgrade to d9e4a2106c33 - MUST NOT fail with table already exists!
+        res_up = run_alembic(["upgrade", "d9e4a2106c33"], db_url)
         assert res_up.returncode == 0, f"Adoption upgrade failed:\n{res_up.stderr}\n{res_up.stdout}"
 
         # Verify adoption marker was created
@@ -133,19 +133,19 @@ class TestTask1MigrationCompatibility:
         models.VaultCredential.__table__.create(bind=engine, checkfirst=True)
         Session = sessionmaker(bind=engine)
         db = Session()
-        vault.store_secret(db, "gemini", "AIzaSy-TestSecret-123", user="dev_analyst")
+        vault.store_secret(db, "gemini", "AIzaSy-TestSecret-123", user="dev_analyst", organization_id=models.LEGACY_ORG_ID)
         db.close()
         engine.dispose()
 
-        # 3. Upgrade to head adopts table
-        res_up = run_alembic(["upgrade", "head"], db_url)
+        # 3. Upgrade to d9e4a2106c33 adopts table
+        res_up = run_alembic(["upgrade", "d9e4a2106c33"], db_url)
         assert res_up.returncode == 0
 
         # 4. Verify credential is fully readable and decryptable
         engine = create_engine(db_url)
         Session = sessionmaker(bind=engine)
         db = Session()
-        assert vault.retrieve_secret(db, "gemini") == "AIzaSy-TestSecret-123"
+        assert vault.retrieve_secret(db, "gemini", organization_id=models.LEGACY_ORG_ID) == "AIzaSy-TestSecret-123"
         db.close()
         engine.dispose()
 
@@ -156,7 +156,7 @@ class TestTask1MigrationCompatibility:
         engine = create_engine(db_url)
         Session = sessionmaker(bind=engine)
         db = Session()
-        assert vault.retrieve_secret(db, "gemini") == "AIzaSy-TestSecret-123"
+        assert vault.retrieve_secret(db, "gemini", organization_id=models.LEGACY_ORG_ID) == "AIzaSy-TestSecret-123"
         db.close()
         engine.dispose()
 
@@ -177,8 +177,8 @@ class TestTask2RecoveryGuideValidation:
         db = Session()
 
         # Seed test credentials
-        vault.store_secret(db, "openai", "sk-proj-recovery-test-key-1", user="admin")
-        vault.store_secret(db, "anthropic", "sk-ant-api03-recovery-key-2", user="admin")
+        vault.store_secret(db, "openai", "sk-proj-recovery-test-key-1", user="admin", organization_id=models.LEGACY_ORG_ID)
+        vault.store_secret(db, "anthropic", "sk-ant-api03-recovery-key-2", user="admin", organization_id=models.LEGACY_ORG_ID)
 
         # Step 1: Export procedure matching documented guide
         export_dir = tmp_path / "secure_recovery"
@@ -190,7 +190,7 @@ class TestTask2RecoveryGuideValidation:
         assert len(creds) == 2
         backup_data = {}
         for c in creds:
-            secret = vault.retrieve_secret(db, c.provider)
+            secret = vault.retrieve_secret(db, c.provider, organization_id=models.LEGACY_ORG_ID)
             if secret:
                 backup_data[c.provider] = secret
 
@@ -220,11 +220,11 @@ class TestTask2RecoveryGuideValidation:
             restored_data = json.load(f)
 
         for provider, secret in restored_data.items():
-            vault.store_secret(db, provider, secret, user="recovery_operator")
+            vault.store_secret(db, provider, secret, user="recovery_operator", organization_id=models.LEGACY_ORG_ID)
 
         # Verify credentials fully restored and decryptable
-        assert vault.retrieve_secret(db, "openai") == "sk-proj-recovery-test-key-1"
-        assert vault.retrieve_secret(db, "anthropic") == "sk-ant-api03-recovery-key-2"
+        assert vault.retrieve_secret(db, "openai", organization_id=models.LEGACY_ORG_ID) == "sk-proj-recovery-test-key-1"
+        assert vault.retrieve_secret(db, "anthropic", organization_id=models.LEGACY_ORG_ID) == "sk-ant-api03-recovery-key-2"
         db.close()
         engine.dispose()
 
@@ -251,8 +251,8 @@ class TestTask3KeyRotationLifecycle:
             def clear_cache(self): pass
 
         vault.set_kms_provider(StaticProvider())
-        vault.store_secret(db, "gemini", "AIzaSy-SecretKey-For-Rotation-1")
-        vault.store_secret(db, "openai", "sk-proj-SecretKey-For-Rotation-2")
+        vault.store_secret(db, "gemini", "AIzaSy-SecretKey-For-Rotation-1", organization_id=models.LEGACY_ORG_ID)
+        vault.store_secret(db, "openai", "sk-proj-SecretKey-For-Rotation-2", organization_id=models.LEGACY_ORG_ID)
 
         c_gemini_before = db.query(models.VaultCredential).filter_by(provider="gemini").first()
         old_nonce = c_gemini_before.nonce
@@ -273,8 +273,8 @@ class TestTask3KeyRotationLifecycle:
             def clear_cache(self): pass
 
         vault.set_kms_provider(NewProvider())
-        assert vault.retrieve_secret(db, "gemini") == "AIzaSy-SecretKey-For-Rotation-1"
-        assert vault.retrieve_secret(db, "openai") == "sk-proj-SecretKey-For-Rotation-2"
+        assert vault.retrieve_secret(db, "gemini", organization_id=models.LEGACY_ORG_ID) == "AIzaSy-SecretKey-For-Rotation-1"
+        assert vault.retrieve_secret(db, "openai", organization_id=models.LEGACY_ORG_ID) == "sk-proj-SecretKey-For-Rotation-2"
 
         # Restore default provider
         vault.set_kms_provider(vault.LocalKmsKeyProvider())
@@ -299,7 +299,7 @@ class TestTask3KeyRotationLifecycle:
             def clear_cache(self): pass
 
         vault.set_kms_provider(StaticProvider())
-        vault.store_secret(db, "valid_provider", "valid-secret-12345")
+        vault.store_secret(db, "valid_provider", "valid-secret-12345", organization_id=models.LEGACY_ORG_ID)
 
         # Inject corrupt ciphertext
         corrupt = models.VaultCredential(
@@ -344,7 +344,7 @@ class TestTask3KeyRotationLifecycle:
             def clear_cache(self): pass
 
         vault.set_kms_provider(StaticProvider())
-        vault.store_secret(db, "test_provider", "secret-value")
+        vault.store_secret(db, "test_provider", "secret-value", organization_id=models.LEGACY_ORG_ID)
 
         with pytest.raises(ValueError) as exc:
             vault.rotate_vault_keys(db, wrong_old_key, new_key)
@@ -386,8 +386,8 @@ class TestTask4PostgresIntegration:
         pg_url = f"postgresql://kam@/postgres?host={cluster_dir}&port=5434"
 
         try:
-            # 3. Run Alembic upgrade to head
-            res_up = run_alembic(["upgrade", "head"], pg_url)
+            # 3. Run Alembic upgrade through e1a2b3c4d5e6 (pre-barrier multitenant vault_credentials)
+            res_up = run_alembic(["upgrade", "e1a2b3c4d5e6"], pg_url)
             assert res_up.returncode == 0, f"PostgreSQL Alembic upgrade failed:\n{res_up.stderr}\n{res_up.stdout}"
 
             # 4. Verify PostgreSQL table definitions and unique constraints
@@ -408,8 +408,8 @@ class TestTask4PostgresIntegration:
             # 5. Insert credential, verify persistence and retrieval
             Session = sessionmaker(bind=engine)
             db = Session()
-            vault.store_secret(db, "anthropic", "sk-ant-postgres-verified-secret", user="pg_test")
-            retrieved = vault.retrieve_secret(db, "anthropic")
+            vault.store_secret(db, "anthropic", "sk-ant-postgres-verified-secret", user="pg_test", organization_id=models.LEGACY_ORG_ID)
+            retrieved = vault.retrieve_secret(db, "anthropic", organization_id=models.LEGACY_ORG_ID)
             assert retrieved == "sk-ant-postgres-verified-secret"
             db.close()
 
@@ -419,8 +419,8 @@ class TestTask4PostgresIntegration:
                 # Raw insert with duplicate provider
                 with engine.begin() as conn:
                     conn.execute(
-                        text("INSERT INTO vault_credentials (provider, ciphertext, nonce, masked_preview, key_version, created_at, updated_at) "
-                             "VALUES ('anthropic', 'ct', 'no', 'sk-...', 1, NOW(), NOW());")
+                        text("INSERT INTO vault_credentials (organization_id, provider, ciphertext, nonce, masked_preview, key_version, created_at, updated_at) "
+                             f"VALUES ('{models.LEGACY_ORG_ID}', 'anthropic', 'ct', 'no', 'sk-...', 1, NOW(), NOW());")
                     )
             db.close()
 

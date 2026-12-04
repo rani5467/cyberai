@@ -570,8 +570,54 @@ class DeterministicBenchmark:
 
 
 import os
+from contextvars import ContextVar, Token
 
 _BENCHMARK_ACTIVE = False
+_mission_benchmark_ctx: ContextVar[Optional[bool]] = ContextVar(
+    "aegiscore_mission_benchmark",
+    default=None,
+)
+
+
+def push_benchmark_context(is_benchmark: Optional[bool]) -> Token:
+    """Bind per-task benchmark mode in ContextVar without mutating process env."""
+    return _mission_benchmark_ctx.set(is_benchmark)
+
+
+def reset_benchmark_context(token: Token) -> None:
+    """Restore previous per-task benchmark mode."""
+    _mission_benchmark_ctx.reset(token)
+
+
+def detect_benchmark_mode(
+    *,
+    state: Optional[Any] = None,
+    goal: str = "",
+    mission_id: str = "",
+) -> bool:
+    """Detect benchmark mode across globals, env, state, mission_id, and goal."""
+    if _BENCHMARK_ACTIVE:
+        return True
+    if os.environ.get("AEGISCORE_BENCHMARK_MODE", "").lower() in ("1", "true", "yes"):
+        return True
+    if (os.environ.get("AEGISCORE_BENCHMARK_DURATION") or "").strip():
+        return True
+    if state is not None:
+        if getattr(state, "is_benchmark", False):
+            return True
+        mid_s = str(getattr(state, "mission_id", "") or "").lower()
+        if mid_s.startswith("bench_") or "bench" in mid_s or "shop_ctf" in mid_s:
+            return True
+        goal_s = str(getattr(state, "goal", "") or "").lower()
+        if "benchmark" in goal_s or "shop_ctf" in goal_s or "post-hardening" in goal_s:
+            return True
+    mid_arg = str(mission_id or "").lower()
+    if mid_arg.startswith("bench_") or "bench" in mid_arg or "shop_ctf" in mid_arg:
+        return True
+    goal_arg = str(goal or "").lower()
+    if "benchmark" in goal_arg or "shop_ctf" in goal_arg or "post-hardening" in goal_arg:
+        return True
+    return False
 
 
 def is_benchmark_mode(state: Optional[Any] = None) -> bool:
@@ -589,7 +635,11 @@ def is_benchmark_mode(state: Optional[Any] = None) -> bool:
         goal = str(getattr(state, "goal", "") or "").lower()
         if "benchmark" in goal or "shop_ctf" in goal or "post-hardening" in goal:
             return True
-    return False
+        return False
+    ctx_val = _mission_benchmark_ctx.get(None)
+    if ctx_val is not None:
+        return bool(ctx_val)
+    return bool((os.environ.get("AEGISCORE_BENCHMARK_DURATION") or "").strip())
 
 
 def is_benchmark_metadata_endpoint(target: str) -> bool:

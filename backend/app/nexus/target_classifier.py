@@ -189,7 +189,11 @@ def classify_target(
         return _build_database_classification(indicators)
 
     # Match Web Application cues
-    if tgt.startswith(("http://", "https://")) or _contains_any(full_text, _WEB_KEYWORDS):
+    if (
+        tgt.startswith(("http://", "https://"))
+        or re.search(r":(?:80|443|3000|8000|8080)\b", tgt)
+        or _contains_any(full_text, _WEB_KEYWORDS)
+    ):
         indicators.append("web_application_cues")
         return _build_web_classification(indicators)
 
