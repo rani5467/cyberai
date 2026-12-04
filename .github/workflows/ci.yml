@@ -24,7 +24,12 @@ jobs:
       - name: Install system deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc libpq-dev nmap
+          sudo apt-get install -y --no-install-recommends gcc libpq-dev nmap sshpass iptables ffuf dirb
+          if [ ! -e /usr/share/wordlists/dirb/common.txt ] && [ -f /usr/share/dirb/wordlists/common.txt ]; then
+            sudo mkdir -p /usr/share/wordlists && sudo ln -sfn /usr/share/dirb/wordlists /usr/share/wordlists/dirb
+          fi
+          echo "/usr/sbin" >> "$GITHUB_PATH"
+          echo "/sbin" >> "$GITHUB_PATH"
 
       - name: Cache pip
         uses: actions/cache@v4
@@ -35,7 +40,7 @@ jobs:
       - name: Install Python deps
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install -r ../requirements.txt
 
       - name: Lint with flake8
         run: |
@@ -43,9 +48,13 @@ jobs:
           flake8 app/ --count --select=E9,F63,F7,F82 --show-source --statistics
 
       - name: Test with pytest
+        env:
+          AEGISCORE_ENV: test
+          DATABASE_URL: sqlite:////tmp/aegiscore_ci_test.db
+          PYTHONDONTWRITEBYTECODE: "1"
         run: |
-          cp ../.env.example .env
-          SECRET_KEY=test-key python -m pytest tests/ -v
+          if [ -f ../.env.example ]; then cp ../.env.example .env; fi
+          python -B -m pytest tests/ -v -o cache_dir=/tmp/aegiscore_pytest_cache
 
       - name: SARIF scan (scheduled targets)
         if: github.event_name == 'schedule'

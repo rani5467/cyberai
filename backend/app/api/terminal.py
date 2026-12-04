@@ -416,7 +416,6 @@ async def get_suggestions(target: str = None, user=Depends(get_current_user)):
                     "name": f.replace(".py", "").replace("_", " ").title(),
                     "file": f,
                     "type": "Skill Module",
-                    "command": f"# Execute skill: {f.replace('.py', '')}"
                 })
 
     return {"suggestions": skills}

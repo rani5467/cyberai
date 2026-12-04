@@ -68,7 +68,7 @@ While unit and integration test executions achieved a 100% pass rate, static Typ
 cd cyberai-frontend && npx tsc --noEmit
 ```
 - **Exit Code**: `2` (Failed)
-- **Error Count**: **389 errors** recorded in [`tsc_errors.txt`](file:///home/kam/Desktop/files%20(6)/tsc_errors.txt).
+- **Error Count**: **389 errors** recorded in `tsc_errors.txt`.
 - **Primary Root Causes**:
   1. **Implicit `any` Parameters**: Functions in `App.tsx` and components defining event handlers (`(e) => ...`) or data arguments without explicit TypeScript interfaces.
   2. **Strict Null / Undefined Checks**: Property accesses on objects that may be `undefined` (e.g. `call` prop in `AIChat.tsx`, `ref.current.scrollTop`).

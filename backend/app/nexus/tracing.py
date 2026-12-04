@@ -25,7 +25,15 @@ class NexusTracer:
         latency_ms: float,
         prompt_tokens: int = 0,
         completion_tokens: int = 0,
-        guardrail_flagged: bool = False
+        guardrail_flagged: bool = False,
+        model_requested: str | None = None,
+        model_resolved: str | None = None,
+        model_selected: str | None = None,
+        actual_model: str | None = None,
+        actual_model_verified: bool | None = None,
+        fallback: bool = False,
+        fallback_from: str | None = None,
+        fallback_reason: str | None = None,
     ):
         """Appends a structured trace log to the local JSONL file."""
         trace_data = {
@@ -45,6 +53,23 @@ class NexusTracer:
                 "response": response
             }
         }
+        if model_requested is not None:
+            trace_data["model_requested"] = model_requested
+        if model_resolved is not None:
+            trace_data["model_resolved"] = model_resolved
+        if model_selected is not None:
+            trace_data["model_selected"] = model_selected
+        if actual_model_verified is not None:
+            trace_data["actual_model"] = actual_model
+            trace_data["actual_model_verified"] = bool(actual_model_verified)
+        elif actual_model is not None:
+            trace_data["actual_model"] = actual_model
+        if fallback:
+            trace_data["fallback"] = True
+            if fallback_from is not None:
+                trace_data["fallback_from"] = fallback_from
+            if fallback_reason is not None:
+                trace_data["fallback_reason"] = fallback_reason
         
         try:
             with open(TRACE_FILE, "a", encoding="utf-8") as f:

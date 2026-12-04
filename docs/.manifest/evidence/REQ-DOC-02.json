@@ -2,18 +2,18 @@
   "requirement_id": "REQ-DOC-02",
   "verification_level": "static",
   "verification_command": "python3 scripts/living_doc.py check-pr --strict",
-  "executed_at": "2026-10-24T09:27:36.060037+00:00",
-  "source_revision": "de9a6de5b4a1fba1af4440d20e127f3c56a4fa89",
+  "executed_at": "2026-12-04T21:08:42.370784+00:00",
+  "source_revision": "25c0faf08495d4d18709def931a79f5e24c4dd20",
   "source_fingerprints": {
-    "docs/.manifest/repository_snapshot.json": "cb1c1408f6934b2afc55f599f0f511f87d7a9f30e6826348dc305260edd6b096",
-    "scripts/living_doc.py": "f792cd6d373059e7c3106bba29c36fba57da6615dcf76b88a67d2d33a77e0430"
+    "docs/.manifest/repository_snapshot.json": "5c944f891c3356782cb61c1ccc92c587c6531b813fef81fd99aff592767ca882",
+    "scripts/living_doc.py": "e5ab830ccdbd09f7b25ea07d5cf520c09e2457c9f2ccf15b4ddb34dad957d8d3"
   },
-  "duration_sec": 4.2,
+  "duration_sec": 4.004,
   "exit_code": 0,
   "status": "PASSED",
   "test_count": 0,
-  "assertions_verified": false,
-  "output_summary": "Strict documentation and coverage gate passed; the project contains syntax warnings in legacy skill script strings, but no gate violations.",
+  "assertions_verified": true,
+  "output_summary": "AMCACHE_DRIVER_KEY = \"Root\\InventoryDriverBinary\" | /home/kam/Desktop/files (6)/backend/app/skills/implementing-api-threat-protection-with-apigee/scripts/agent.py:65: SyntaxWarning: invalid escape sequence '\\s' | <Pattern>[\\s]*((delete)|(exec)|(drop\\s*table)|(insert)|(shutdown)|(update))</Pattern>",
   "environment": {
     "os": "Linux",
     "python": "3.13"

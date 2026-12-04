@@ -16,6 +16,7 @@ INVARIANTS TESTED:
   10. Unrestricted mode preserves auditability and canonical execution.
 """
 import asyncio
+import os
 import pytest
 import re
 import shlex
@@ -286,21 +287,22 @@ class TestDiscoveryNmapGated:
 # ═══════════════════════════════════════════════════════════════════════════
 
 class TestContainerArgvExec:
-    """BYPASS-5 — exec_in_container must accept argv, not shell strings."""
+    """BYPASS-5 — run_in_sandbox uses argv form (no sh -c); legacy exec_in_container fails closed."""
 
     def test_empty_argv_rejected(self):
-        from app.services.container_runner import exec_in_container
-        result = asyncio.run(
-            exec_in_container("test-container-id", [])
-        )
-        assert result["return_code"] == -1
-        assert "Empty" in result["stderr"]
+        from app.services.container_runner import exec_in_container, run_in_sandbox
+        with pytest.raises(RuntimeError, match="deprecated"):
+            asyncio.run(exec_in_container("test-container-id", []))
+        res = asyncio.run(run_in_sandbox("/nonexistent/sandbox_script.py", []))
+        assert res["return_code"] == -1
+        assert "does not exist" in res["stderr"]
 
-    def test_argv_form_used(self):
-        """docker exec call must use argv form (no sh -c)."""
-        import subprocess as _sp
+    def test_argv_form_used(self, tmp_path):
+        """docker run sandbox call must use argv form (no sh -c)."""
         from app.services import container_runner
 
+        script = tmp_path / "probe.py"
+        script.write_text("print('ok')\n")
         captured = []
 
         async def mock_exec(*args, **kwargs):
@@ -314,19 +316,16 @@ class TestContainerArgvExec:
             m.returncode = 0
             return m
 
-        with patch("asyncio.create_subprocess_exec", mock_exec):
-            asyncio.run(
-                container_runner.exec_in_container(
-                    "abc123", ["nmap", "-sV", "127.0.0.1"]
-                )
-            )
+        with patch.object(container_runner, "ensure_sandbox_environment", new=AsyncMock()), \
+             patch("asyncio.create_subprocess_exec", mock_exec):
+            asyncio.run(container_runner.run_in_sandbox(str(script), ["--target", "127.0.0.1"]))
 
         assert len(captured) == 1
         cmd_args = captured[0]
-        # Must NOT contain sh or -c
         assert "sh" not in cmd_args, "Container exec still uses sh interpreter"
         assert "-c" not in cmd_args, "Container exec still uses -c (shell invocation)"
-        assert "nmap" in cmd_args
+        assert cmd_args[0] == "docker"
+        assert "run" in cmd_args
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -560,30 +559,32 @@ class TestNoDirectSubprocessInServices:
                 violations.append(tok)
         return violations
 
+    _backend_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
     def test_discovery_no_direct_subprocess(self):
-        path = "/home/kam/Desktop/files (6)/backend/app/nexus/enterprise/discovery.py"
+        path = os.path.join(self._backend_root, "app", "nexus", "enterprise", "discovery.py")
         bad = self._check_file(path, ["subprocess.run(", "subprocess.Popen("])
         assert not bad, f"discovery.py still has direct subprocess: {bad}"
 
     def test_arch_detector_no_subprocess_run(self):
-        path = "/home/kam/Desktop/files (6)/backend/app/services/arch_detector.py"
+        path = os.path.join(self._backend_root, "app", "services", "arch_detector.py")
         bad = self._check_file(path, ["subprocess.run("])
         assert not bad, f"arch_detector.py still has subprocess.run: {bad}"
 
     def test_remote_exec_no_run_kali_tool(self):
         """remote_exec must not call run_kali_tool directly anymore."""
-        path = "/home/kam/Desktop/files (6)/backend/app/services/remote_exec.py"
+        path = os.path.join(self._backend_root, "app", "services", "remote_exec.py")
         bad = self._check_file(path, ["run_kali_tool"])
         assert not bad, f"remote_exec.py still calls run_kali_tool: {bad}"
 
     def test_skill_runner_no_direct_subprocess(self):
-        path = "/home/kam/Desktop/files (6)/backend/app/nexus/skill_runner.py"
+        path = os.path.join(self._backend_root, "app", "nexus", "skill_runner.py")
         bad = self._check_file(path, ["subprocess.run(", "subprocess.Popen("])
         assert not bad, f"skill_runner.py still has direct subprocess: {bad}"
 
     def test_container_runner_no_sh_c(self):
         """exec_in_container must not use sh -c."""
-        path = "/home/kam/Desktop/files (6)/backend/app/services/container_runner.py"
+        path = os.path.join(self._backend_root, "app", "services", "container_runner.py")
         with open(path) as fh:
             src = fh.read()
         assert '"sh", "-c"' not in src and "'sh', '-c'" not in src, \

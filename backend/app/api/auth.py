@@ -27,21 +27,7 @@ async def login(request: Request, form_data: OAuth2PasswordRequestForm = Depends
     token = security.create_access_token({"sub": user.username, "role": user.role})
     return {"access_token": token, "token_type": "bearer", "role": user.role, "plan": user.plan}
 
-async def get_current_user(token: str = Depends(security.oauth2_scheme), db: Session = Depends(session.get_db)):
-    from jose import JWTError, jwt
-    try:
-        payload = jwt.decode(token, config.SECRET_KEY, algorithms=[config.ALGORITHM])
-        username: str = payload.get("sub")
-        if username is None:
-            raise HTTPException(status_code=401, detail="Token invalide")
-        user = db.query(models.User).filter(models.User.username == username).first()
-        if user is None:
-            raise HTTPException(status_code=401, detail="Utilisateur non trouvé")
-        if not user.is_active:
-            raise HTTPException(status_code=401, detail="User account is inactive")
-        return user
-    except JWTError:
-        raise HTTPException(status_code=401, detail="Token expiré ou invalide")
+get_current_user = security.get_current_user
 
 @router.get("/me")
 async def me(current_user: models.User = Depends(get_current_user)):

@@ -2,7 +2,7 @@
 
 > **Authoritative Technical Audit Document**  
 > **Evaluation Date**: November 19, 2026 (Reconciled & Verified)  
-> **Repository Commit**: [`de9a6de5b4a1fba1af4440d20e127f3c56a4fa89`](file:///home/kam/Desktop/files%20(6)) (Branch: `main`)  
+> **Repository Commit**: `de9a6de5b4a1fba1af4440d20e127f3c56a4fa89` (Branch: `main`)  
 > **Evaluator**: Interdisciplinary Architecture, Security, Systems Engineering & QA Audit Team  
 > **Audit Reconciliation**: [`docs/project_audit/AUDIT_RECONCILIATION_REPORT.md`](file:///home/kam/Desktop/files%20(6)/docs/project_audit/AUDIT_RECONCILIATION_REPORT.md)  
 
@@ -77,7 +77,7 @@ Every issue identified in this audit has been classified by severity, root cause
 ### Priority 7: Reconciled & Resolved — Frontend TypeScript Status
 - **Classification**: **RESOLVED** (Previously Misidentified as 389 Errors)
 - **Status**: The codebase was verified using `cd cyberai-frontend && npx tsc --noEmit` and completed with **0 errors (exit code 0)** under strict compiler options. Zero `@ts-nocheck` or suppression annotations exist in `cyberai-frontend/src/`.
-- **Audit Clarification**: The 389 error figure reported in past documentation was derived from a stale historical log ([`tsc_errors.txt`](file:///home/kam/Desktop/files%20(6)/tsc_errors.txt)) created on October 21, 2026, before the TypeScript migration was finalized.
+- **Audit Clarification**: The 389 error figure reported in past documentation was derived from a stale historical log (`tsc_errors.txt`) created on October 21, 2026, before the TypeScript migration was finalized.
 
 ---
 

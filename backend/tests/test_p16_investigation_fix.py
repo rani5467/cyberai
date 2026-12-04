@@ -159,7 +159,8 @@ def test_auth_bypass_record_upgrades_matching_candidate():
     out = ("[local_http_fetch] POST http://127.0.0.1:3000/rest/admin/x -> HTTP 200\n"
            '{"authentication":{"token":"abc"}}')
     recs = validation_result_facts(out, "local_http_fetch", "s",
-                                   auth_bypass_probe=True)
+                                   auth_bypass_probe=True,
+                                   baseline_rejected=True)
     assert any(r["type"] == "auth_bypass_confirmed" for r in recs)
     st.validation_results.extend(recs)
     cands = generate_validation_candidates(st)

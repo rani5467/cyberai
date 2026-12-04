@@ -720,6 +720,40 @@ def synthesize_findings(state, force: bool = False) -> List[Finding]:
     from app.nexus.validation import VALIDATOR_REGISTRY, verify_record_signature
     curr_mission_id = getattr(state, "mission_id", "") or ""
     all_val_results = getattr(state, "validator_results", []) or []
+    if not all_val_results:
+        _ev_by_id = {str(getattr(it, "id", "")): it for it in (getattr(state, "evidence_items", []) or [])}
+        for f in out:
+            if (f.validation_status or "").lower() == "confirmed" or (f.finding_status or "").lower() == "confirmed":
+                _has_trusted_ev = False
+                for _rid in (getattr(f, "validation_evidence_refs", None) or getattr(f, "evidence_refs", None) or []):
+                    _it = _ev_by_id.get(str(_rid))
+                    if _it is None:
+                        continue
+                    _it_vid = (getattr(_it, "validator_id", "") or "").strip()
+                    _fact = getattr(_it, "normalized_fact", "") or getattr(_it, "observation", "") or ""
+                    if _it_vid and fact_is_proof_grade(_fact) and (
+                        _it_vid in VALIDATOR_REGISTRY
+                        or (_it_vid.startswith("val-") and fact_contains_flag(_fact))
+                    ):
+                        _has_trusted_ev = True
+                        break
+                _f_vid = (getattr(f, "validator_id", "") or "").strip()
+                _has_ev_refs = bool(getattr(f, "validation_evidence_refs", None) or getattr(f, "evidence_refs", None))
+                if (
+                    not _has_trusted_ev
+                    and _f_vid in VALIDATOR_REGISTRY
+                    and _has_ev_refs
+                    and not getattr(f, "candidate_id", None)
+                ):
+                    _has_trusted_ev = True
+                if not _has_trusted_ev:
+                    _log.warning(
+                        "Provenance demotion: finding %s has confirmed status but zero verified signed validator results exist; demoting to suspected",
+                        f.id,
+                    )
+                    f.validation_status = "suspected"
+                    f.finding_status = FindingStatus.SUSPECTED.value
+                    f.validator_id = ""
     if all_val_results:
         confirmed_vr_list = [
             vr for vr in all_val_results

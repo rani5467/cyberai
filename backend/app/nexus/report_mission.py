@@ -27,7 +27,7 @@ the report must be truthful, not flattering.
 from __future__ import annotations
 
 import time
-from typing import Dict, List, Tuple, Any
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.nexus.models import EvidenceItem, Finding, MissionState
 

@@ -2372,11 +2372,13 @@ def test_75_single_process_concurrency_and_deployment_model():
 
     # Deployment Model Verification: Single-worker invariant
     # Read backend/start.sh and backend/run.py to verify single-worker invocation
-    with open("backend/start.sh", "r") as f:
+    import os
+    backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(backend_dir, "start.sh"), "r") as f:
         start_sh = f.read()
     assert "--workers" not in start_sh or "--workers 1" in start_sh
 
-    with open("backend/run.py", "r") as f:
+    with open(os.path.join(backend_dir, "run.py"), "r") as f:
         run_py = f.read()
     assert "workers" not in run_py or "workers=1" in run_py
 
@@ -2510,36 +2512,38 @@ def test_78_exec_gate_accepts_valid_approval_token(monkeypatch):
         organization_role="owner",
         workspace_role="lead",
     )
-    current_tenant_ctx.set(ctx)
+    ctx_tok = current_tenant_ctx.set(ctx)
+    try:
+        cmd = "iptables -A INPUT -i lo -s 127.0.0.1 -j DROP"
+        req_hitl = PendingApproval(
+            id="hitl_exec_78",
+            command=cmd,
+            requester_user_id=102,
+            requester_username="alpha_analyst",
+            organization_id="org-alpha",
+            workspace_id="ws-alpha-1",
+            mission_id="m_78",
+            created_at=time.time(),
+            future=None,
+        )
+        token = generate_hitl_approval_token(req_hitl, ctx)
 
-    cmd = "iptables -A INPUT -i lo -s 127.0.0.1 -j DROP"
-    req_hitl = PendingApproval(
-        id="hitl_exec_78",
-        command=cmd,
-        requester_user_id=102,
-        requester_username="alpha_analyst",
-        organization_id="org-alpha",
-        workspace_id="ws-alpha-1",
-        mission_id="m_78",
-        created_at=time.time(),
-        future=None,
-    )
-    token = generate_hitl_approval_token(req_hitl, ctx)
+        async def mock_run_argv(argv, **kw):
+            return {"returncode": 0, "stdout": "ok", "stderr": ""}
 
-    async def mock_run_argv(argv, **kw):
-        return {"returncode": 0, "stdout": "ok", "stderr": ""}
+        monkeypatch.setattr("app.core.exec_gate._run_argv", mock_run_argv)
 
-    monkeypatch.setattr("app.core.exec_gate._run_argv", mock_run_argv)
-
-    res = asyncio.run(exec_gate(ExecRequest(
-        argv=["iptables", "-A", "INPUT", "-i", "lo", "-s", "127.0.0.1", "-j", "DROP"],
-        source="terminal",
-        user="analyst",
-        approval_token=token,
-        mission_id="m_78",
-    )))
-    assert res["gated"] is True
-    assert res["returncode"] == 0
+        res = asyncio.run(exec_gate(ExecRequest(
+            argv=["iptables", "-A", "INPUT", "-i", "lo", "-s", "127.0.0.1", "-j", "DROP"],
+            source="terminal",
+            user="analyst",
+            approval_token=token,
+            mission_id="m_78",
+        )))
+        assert res["gated"] is True
+        assert res["returncode"] == 0
+    finally:
+        current_tenant_ctx.reset(ctx_tok)
 
 
 def test_79_exec_gate_rejects_missing_approval_token_when_required():
@@ -2692,44 +2696,46 @@ def test_83_exec_gate_rejects_replayed_token(monkeypatch):
         organization_role="owner",
         workspace_role="lead",
     )
-    current_tenant_ctx.set(ctx)
+    ctx_tok = current_tenant_ctx.set(ctx)
+    try:
+        cmd = "iptables -A INPUT -i lo -s 127.0.0.1 -j DROP"
+        req_hitl = PendingApproval(
+            id="hitl_exec_83",
+            command=cmd,
+            requester_user_id=102,
+            requester_username="alpha_analyst",
+            organization_id="org-alpha",
+            workspace_id="ws-alpha-1",
+            created_at=time.time(),
+            future=None,
+        )
+        token = generate_hitl_approval_token(req_hitl, ctx)
 
-    cmd = "iptables -A INPUT -i lo -s 127.0.0.1 -j DROP"
-    req_hitl = PendingApproval(
-        id="hitl_exec_83",
-        command=cmd,
-        requester_user_id=102,
-        requester_username="alpha_analyst",
-        organization_id="org-alpha",
-        workspace_id="ws-alpha-1",
-        created_at=time.time(),
-        future=None,
-    )
-    token = generate_hitl_approval_token(req_hitl, ctx)
+        async def mock_run_argv(argv, **kw):
+            return {"returncode": 0, "stdout": "ok", "stderr": ""}
 
-    async def mock_run_argv(argv, **kw):
-        return {"returncode": 0, "stdout": "ok", "stderr": ""}
+        monkeypatch.setattr("app.core.exec_gate._run_argv", mock_run_argv)
 
-    monkeypatch.setattr("app.core.exec_gate._run_argv", mock_run_argv)
-
-    # 1. First execution succeeds
-    res = asyncio.run(exec_gate(ExecRequest(
-        argv=["iptables", "-A", "INPUT", "-i", "lo", "-s", "127.0.0.1", "-j", "DROP"],
-        source="terminal",
-        user="analyst",
-        approval_token=token,
-    )))
-    assert res["gated"] is True
-
-    # 2. Second execution with same token is rejected as replay
-    with pytest.raises(GateDenied) as exc_info:
-        asyncio.run(exec_gate(ExecRequest(
+        # 1. First execution succeeds
+        res = asyncio.run(exec_gate(ExecRequest(
             argv=["iptables", "-A", "INPUT", "-i", "lo", "-s", "127.0.0.1", "-j", "DROP"],
             source="terminal",
             user="analyst",
             approval_token=token,
         )))
-    assert "TOKEN_ALREADY_CONSUMED" in str(exc_info.value)
+        assert res["gated"] is True
+
+        # 2. Second execution with same token is rejected as replay
+        with pytest.raises(GateDenied) as exc_info:
+            asyncio.run(exec_gate(ExecRequest(
+                argv=["iptables", "-A", "INPUT", "-i", "lo", "-s", "127.0.0.1", "-j", "DROP"],
+                source="terminal",
+                user="analyst",
+                approval_token=token,
+            )))
+        assert "TOKEN_ALREADY_CONSUMED" in str(exc_info.value)
+    finally:
+        current_tenant_ctx.reset(ctx_tok)
 
 
 def test_84_exec_gate_rejects_target_and_tenant_mismatched_token():
@@ -2772,18 +2778,20 @@ def test_84_exec_gate_rejects_target_and_tenant_mismatched_token():
         organization_role="owner",
         workspace_role="lead",
     )
-    current_tenant_ctx.set(ctx_alpha)
-
-    # Tenant mismatch
-    with pytest.raises(GateDenied) as exc_info:
-        asyncio.run(exec_gate(ExecRequest(
-            argv=["iptables", "-A", "INPUT", "-i", "lo", "-s", "127.0.0.1", "-j", "DROP"],
-            source="terminal",
-            user="analyst",
-            target="10.0.0.1",
-            approval_token=token,
-        )))
-    assert "ORGANIZATION_MISMATCH" in str(exc_info.value)
+    ctx_tok = current_tenant_ctx.set(ctx_alpha)
+    try:
+        # Tenant mismatch
+        with pytest.raises(GateDenied) as exc_info:
+            asyncio.run(exec_gate(ExecRequest(
+                argv=["iptables", "-A", "INPUT", "-i", "lo", "-s", "127.0.0.1", "-j", "DROP"],
+                source="terminal",
+                user="analyst",
+                target="10.0.0.1",
+                approval_token=token,
+            )))
+        assert "ORGANIZATION_MISMATCH" in str(exc_info.value)
+    finally:
+        current_tenant_ctx.reset(ctx_tok)
 
 
 # ════════════════════════════════════════════════════════════════════════════════
@@ -2913,24 +2921,26 @@ def test_88_exec_gate_fallback_interactive_approval_success():
         organization_role="owner",
         workspace_role="lead",
     )
-    current_tenant_ctx.set(ctx)
-
-    mock_run = AsyncMock(return_value={"returncode": 0, "output": "rules updated", "stderr": ""})
-    with patch("app.core.exec_gate._run_argv", new=mock_run), \
-         patch("app.core.exec_gate._request_hitl", new=AsyncMock(return_value=True)) as mock_hitl:
-        req = ExecRequest(
-            argv=["iptables", "-A", "INPUT", "-i", "lo", "-s", "127.0.0.1", "-j", "DROP"],
-            source="terminal",
-            user="alpha_owner",
-            target="10.0.0.1",
-            approval_token=None,
-            require_token=False,
-        )
-        res = asyncio.run(exec_gate(req))
-        assert mock_hitl.called
-        assert res["gated"] is True
-        assert res["risk_class"].lower() == "destructive"
-        assert res["output"] == "rules updated"
+    ctx_tok = current_tenant_ctx.set(ctx)
+    try:
+        mock_run = AsyncMock(return_value={"returncode": 0, "output": "rules updated", "stderr": ""})
+        with patch("app.core.exec_gate._run_argv", new=mock_run), \
+             patch("app.core.exec_gate._request_hitl", new=AsyncMock(return_value=True)) as mock_hitl:
+            req = ExecRequest(
+                argv=["iptables", "-A", "INPUT", "-i", "lo", "-s", "127.0.0.1", "-j", "DROP"],
+                source="terminal",
+                user="alpha_owner",
+                target="10.0.0.1",
+                approval_token=None,
+                require_token=False,
+            )
+            res = asyncio.run(exec_gate(req))
+            assert mock_hitl.called
+            assert res["gated"] is True
+            assert res["risk_class"].lower() == "destructive"
+            assert res["output"] == "rules updated"
+    finally:
+        current_tenant_ctx.reset(ctx_tok)
 
 
 def test_89_exec_gate_fallback_interactive_approval_denial():
@@ -2951,23 +2961,25 @@ def test_89_exec_gate_fallback_interactive_approval_denial():
         organization_role="owner",
         workspace_role="lead",
     )
-    current_tenant_ctx.set(ctx)
-
-    mock_run = AsyncMock(return_value={"returncode": 0, "output": "should not run", "stderr": ""})
-    with patch("app.core.exec_gate._run_argv", new=mock_run), \
-         patch("app.core.exec_gate._request_hitl", new=AsyncMock(return_value=False)) as mock_hitl:
-        req = ExecRequest(
-            argv=["iptables", "-A", "INPUT", "-i", "lo", "-s", "127.0.0.1", "-j", "DROP"],
-            source="terminal",
-            user="alpha_owner",
-            target="10.0.0.1",
-            approval_token=None,
-            require_token=False,
-        )
-        with pytest.raises(GateDenied) as exc_info:
-            asyncio.run(exec_gate(req))
-        assert "HITL approval not granted" in str(exc_info.value)
-        assert not mock_run.called
+    ctx_tok = current_tenant_ctx.set(ctx)
+    try:
+        mock_run = AsyncMock(return_value={"returncode": 0, "output": "should not run", "stderr": ""})
+        with patch("app.core.exec_gate._run_argv", new=mock_run), \
+             patch("app.core.exec_gate._request_hitl", new=AsyncMock(return_value=False)) as mock_hitl:
+            req = ExecRequest(
+                argv=["iptables", "-A", "INPUT", "-i", "lo", "-s", "127.0.0.1", "-j", "DROP"],
+                source="terminal",
+                user="alpha_owner",
+                target="10.0.0.1",
+                approval_token=None,
+                require_token=False,
+            )
+            with pytest.raises(GateDenied) as exc_info:
+                asyncio.run(exec_gate(req))
+            assert "HITL approval not granted" in str(exc_info.value)
+            assert not mock_run.called
+    finally:
+        current_tenant_ctx.reset(ctx_tok)
 
 
 def test_90_exec_gate_missing_required_token_strict_rejection():
@@ -2988,21 +3000,23 @@ def test_90_exec_gate_missing_required_token_strict_rejection():
         organization_role="owner",
         workspace_role="lead",
     )
-    current_tenant_ctx.set(ctx)
-
-    with patch("app.core.exec_gate._request_hitl", new=AsyncMock(return_value=True)) as mock_hitl:
-        req = ExecRequest(
-            argv=["iptables", "-A", "INPUT", "-i", "lo", "-s", "127.0.0.1", "-j", "DROP"],
-            source="terminal",
-            user="alpha_owner",
-            target="10.0.0.1",
-            approval_token=None,
-            require_token=True,
-        )
-        with pytest.raises(GateDenied) as exc_info:
-            asyncio.run(exec_gate(req))
-        assert "Missing required HITL approval token" in str(exc_info.value)
-        assert not mock_hitl.called
+    ctx_tok = current_tenant_ctx.set(ctx)
+    try:
+        with patch("app.core.exec_gate._request_hitl", new=AsyncMock(return_value=True)) as mock_hitl:
+            req = ExecRequest(
+                argv=["iptables", "-A", "INPUT", "-i", "lo", "-s", "127.0.0.1", "-j", "DROP"],
+                source="terminal",
+                user="alpha_owner",
+                target="10.0.0.1",
+                approval_token=None,
+                require_token=True,
+            )
+            with pytest.raises(GateDenied) as exc_info:
+                asyncio.run(exec_gate(req))
+            assert "Missing required HITL approval token" in str(exc_info.value)
+            assert not mock_hitl.called
+    finally:
+        current_tenant_ctx.reset(ctx_tok)
 
 
 def test_91_restart_replay_protection_boot_instance_mismatch():

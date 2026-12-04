@@ -57,7 +57,7 @@ class TestMissionContextIsolation:
             def __init__(self, callback=None):
                 pass
 
-            async def create_initial_plan(self, goal, target):
+            async def create_initial_plan(self, goal, target, **kwargs):
                 await asyncio.sleep(0.1)       # both missions now in flight
                 observed.append((target, executor.get_mission_target()))
                 return MissionState(goal=goal, target=target, status="failed")

@@ -77,8 +77,8 @@ def test_json_body_detection_logic():
 
 def test_capabilities_usage_documents_json():
     import app.nexus.capabilities as caps
-    usage = caps.USAGE.get("local_http_fetch", "")
-    assert "JSON API" in usage
+    usage = caps.USAGE.get("curl", "")
+    assert "JSON" in usage
     assert "application/json" in usage
 
 

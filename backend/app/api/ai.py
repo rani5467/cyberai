@@ -3,7 +3,7 @@ import logging
 import os
 import time
 import uuid
-from typing import Any, Optional
+from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, BackgroundTasks, HTTPException, Request, status as http_status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -382,8 +382,24 @@ async def ai_chat(request: Request, req: ChatRequest, user=Depends(get_current_u
         ]
         is_diagnostic = any(q in req.message.lower() for q in diagnostic_queries)
 
-        # Explicit chat mode is never promoted to a mission.
+        is_juice_shop_10m = (
+            req.benchmark_profile == JUICE_SHOP_10M_PROFILE
+            or os.environ.get("AEGISCORE_BENCHMARK_PROFILE", "").lower() in ("juice_shop_10m", "juice_shop")
+        )
+        explicit_bench_request = bool(
+            is_juice_shop_10m
+            or getattr(req, "is_benchmark", False)
+            or bool(os.environ.get("AEGISCORE_BENCHMARK_DURATION"))
+        )
+
+        # Explicit chat mode is never promoted to a mission, and normal chat messages
+        # mentioning the word "benchmark" must not engage strict benchmark routing.
         if req.mode == "chat":
+            from app.nexus.benchmark import push_benchmark_context, reset_benchmark_context
+            from app.nexus.router import optional_strict_kwargs
+            from app.services.provider_router import is_fail_closed_routing_error
+
+            _chat_bench_tok = push_benchmark_context(explicit_bench_request)
             try:
                 ai_res = await call_litellm(
                     message=req.message,
@@ -393,9 +409,13 @@ async def ai_chat(request: Request, req: ChatRequest, user=Depends(get_current_u
                         "Do NOT invent or hallucinate command outputs. "
                         "You may describe what a command WILL DO, but NEVER write "
                         "fake 'Output:' or 'console' blocks with made-up results."
-                    )
+                    ),
+                    model=req.model,
+                    **optional_strict_kwargs(call_litellm, explicit_bench_request),
                 )
             except Exception as e:
+                if is_fail_closed_routing_error(e):
+                    raise
                 logger.warning("call_litellm failed in chat mode: %s. Using tactical fallback.", e)
                 ai_res = {
                     "response": (
@@ -403,12 +423,15 @@ async def ai_chat(request: Request, req: ChatRequest, user=Depends(get_current_u
                         "The autonomous security engine remains fully operational. Specify a target or launch a mission to engage deterministic probing and validation."
                     ),
                     "thought": "External LLM quota exhausted; tactical core operational.",
+                    "model_used": "deterministic-fallback",
                 }
+            finally:
+                reset_benchmark_context(_chat_bench_tok)
             return {
                 "response": ai_res.get("response", "No response from core."),
                 "thought": ai_res.get("thought", "Analyzing tactical data..."),
                 "status": "conversation",
-                "model": "aegiscore-core",
+                "model": ai_res.get("model_used", "aegiscore-core"),
             }
 
         # Explicit mission mode: target is mandatory (configured default wins).
@@ -426,10 +449,6 @@ async def ai_chat(request: Request, req: ChatRequest, user=Depends(get_current_u
         # Extract target URL, host or port from message if none or default loopback was provided
         is_ctf = any(kw in req.message.lower() for kw in ["challenge", "flag", "ingredient", "capture", "secret", "room", "box", "ctf", "ntlm", "pcap", "pcapng", "root-me", "rootme", "hash", "authentification", "john.doe"])
         req.target = extract_target_from_prompt(req.message, req.target)
-        is_juice_shop_10m = (
-            req.benchmark_profile == JUICE_SHOP_10M_PROFILE
-            or os.environ.get("AEGISCORE_BENCHMARK_PROFILE", "").lower() in ("juice_shop_10m", "juice_shop")
-        )
         if is_juice_shop_10m and not _is_local_juice_shop_target(req.target):
             return {
                 "response": "The Juice Shop 10-minute benchmark is restricted to the local authorized target http://127.0.0.1:3000.",
@@ -513,6 +532,18 @@ async def ai_chat(request: Request, req: ChatRequest, user=Depends(get_current_u
         # Make AI call only for non-diagnostic messages with robust fallback.
         # For the guided Juice Shop 10-minute benchmark profile, launch
         # immediately without burning the active window on conversational chat.
+        _msg_lower = req.message.lower()
+        _request_is_bench = bool(
+            explicit_bench_request
+            or (
+                is_task
+                and (
+                    "benchmark" in _msg_lower
+                    or "shop_ctf" in _msg_lower
+                    or "post-hardening" in _msg_lower
+                )
+            )
+        )
         if is_juice_shop_10m:
             ai_res = {
                 "response": (
@@ -525,6 +556,11 @@ async def ai_chat(request: Request, req: ChatRequest, user=Depends(get_current_u
                 "model_used": "coverage-first benchmark profile",
             }
         else:
+            from app.nexus.benchmark import push_benchmark_context, reset_benchmark_context
+            from app.nexus.router import optional_strict_kwargs
+            from app.services.provider_router import is_fail_closed_routing_error
+
+            _chat_bench_tok = push_benchmark_context(_request_is_bench)
             try:
                 ai_res = await call_litellm(
                     message=req.message,
@@ -542,9 +578,13 @@ async def ai_chat(request: Request, req: ChatRequest, user=Depends(get_current_u
                         "If the goal mentions a file, a download, or a CTF platform, DO NOT target 127.0.0.1. "
                         "Instead, use run_find to locate the challenge file and the appropriate analysis tool. "
                         "IMPORTANT: If the goal is an OSINT, intelligence, or person search investigation (e.g. searching for a person, username, or public profiles), DO NOT target 127.0.0.1 and DO NOT run local_http_fetch or web server scanners. Instead, use sherlock or theHarvester to locate online presence and profiles."
-                    )
+                    ),
+                    model=req.model,
+                    **optional_strict_kwargs(call_litellm, _request_is_bench),
                 )
             except Exception as e:
+                if is_fail_closed_routing_error(e):
+                    raise
                 logger.warning("call_litellm failed in ai_chat: %s. Using tactical deterministic fallback.", e)
                 if is_task:
                     ai_res = {
@@ -566,6 +606,8 @@ async def ai_chat(request: Request, req: ChatRequest, user=Depends(get_current_u
                         "thought": "External AI provider currently unreachable. Tactical core operating in local rule mode.",
                         "model_used": "deterministic-fallback",
                     }
+            finally:
+                reset_benchmark_context(_chat_bench_tok)
 
         response_text = ai_res.get("response", "No response from core.")
         thought_text = ai_res.get("thought", "Analyzing tactical data...")
@@ -634,15 +676,7 @@ async def ai_chat(request: Request, req: ChatRequest, user=Depends(get_current_u
 
                     _hb = _aio.create_task(_mission_heartbeat())
                     try:
-                        _is_bench = (
-                            is_juice_shop_10m
-                            or
-                            getattr(req, "is_benchmark", False)
-                            or "benchmark" in req.message.lower()
-                            or "shop_ctf" in req.message.lower()
-                            or "post-hardening" in req.message.lower()
-                            or bool(os.environ.get("AEGISCORE_BENCHMARK_DURATION"))
-                        )
+                        _is_bench = _request_is_bench
                         _mid_custom = f"bench_{uuid.uuid4().hex[:26]}" if _is_bench else None
 
                         try:
@@ -663,28 +697,50 @@ async def ai_chat(request: Request, req: ChatRequest, user=Depends(get_current_u
                             logger.critical("MISSION TRACE: %s", _bl)
                             await nexus_ws_callback("mode_banner", {"line": _bl}, scope=_event_scope)
 
+                        from app.nexus.benchmark import push_benchmark_context, reset_benchmark_context
                         from app.nexus.planner import Planner
                         _planner = Planner(callback=nexus_ws_callback)
-                        if is_juice_shop_10m:
-                            from app.nexus.benchmark import build_guided_juice_shop_benchmark_state
-                            _max_dur = float(os.environ.get("AEGISCORE_BENCHMARK_DURATION", "600.0"))
-                            _state = build_guided_juice_shop_benchmark_state(
-                                req.message, req.target or "127.0.0.1:3000", max_duration=_max_dur)
-                            _state.start_monotonic = time.monotonic()
-                        else:
-                            _state = await _planner.create_initial_plan(req.message, req.target or "127.0.0.1")
-                            _state.start_monotonic = t_chat_request_start
-                        if _is_bench:
-                            _state.is_benchmark = True
-                            if _mid:
-                                _state.mission_id = _mid
+                        _api_bench_tok = push_benchmark_context(_is_bench)
+                        try:
+                            if is_juice_shop_10m:
+                                from app.nexus.benchmark import build_guided_juice_shop_benchmark_state
+                                _max_dur = float(os.environ.get("AEGISCORE_BENCHMARK_DURATION", "600.0"))
+                                _state = build_guided_juice_shop_benchmark_state(
+                                    req.message, req.target or "127.0.0.1:3000", max_duration=_max_dur)
+                                _state.start_monotonic = time.monotonic()
+                            else:
+                                import inspect as _inspect
+                                _plan_kw: Dict[str, Any] = {}
+                                try:
+                                    _plan_params = _inspect.signature(_planner.create_initial_plan).parameters
+                                    _has_varkw = any(
+                                        p.kind == _inspect.Parameter.VAR_KEYWORD for p in _plan_params.values()
+                                    )
+                                    if "mission_id" in _plan_params or _has_varkw:
+                                        _plan_kw["mission_id"] = _mid or ""
+                                    if "is_benchmark" in _plan_params or _has_varkw:
+                                        _plan_kw["is_benchmark"] = _is_bench
+                                except (TypeError, ValueError):
+                                    pass
+                                _state = await _planner.create_initial_plan(
+                                    req.message,
+                                    req.target or "127.0.0.1",
+                                    **_plan_kw,
+                                )
+                                _state.start_monotonic = t_chat_request_start
+                            if _is_bench:
+                                _state.is_benchmark = True
+                                if _mid:
+                                    _state.mission_id = _mid
 
-                        # Run full mission with the pre-generated plan (avoids double generation)
-                        _final_state = await run_mission(
-                            goal=req.message, target=req.target,
-                            callback=nexus_ws_callback, ai_analysis=response_text,
-                            initial_state=_state, explicit_mission=explicit_mission,
-                            mission_id=_mid or "")
+                            # Run full mission with the pre-generated plan (avoids double generation)
+                            _final_state = await run_mission(
+                                goal=req.message, target=req.target,
+                                callback=nexus_ws_callback, ai_analysis=response_text,
+                                initial_state=_state, explicit_mission=explicit_mission,
+                                mission_id=_mid or "")
+                        finally:
+                            reset_benchmark_context(_api_bench_tok)
 
                         # P0-2: persist within active background TenantContext so workspace_id binds automatically
                         try:

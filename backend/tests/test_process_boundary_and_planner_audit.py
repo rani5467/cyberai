@@ -34,6 +34,8 @@ import json
 import os
 import subprocess
 import sys
+
+_BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 import tempfile
 import time
 import uuid
@@ -159,11 +161,12 @@ class TestRealProcessBoundaryPersistence:
         origin = "http://127.0.0.1:3000"
 
         # Apply Alembic migrations to initialize production schema on the isolated temp DB
+        _backend_cwd = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         env_mig = dict(os.environ, DATABASE_URL=db_url)
         mig_proc = subprocess.run(
             [sys.executable, "-m", "alembic", "upgrade", "head"],
             env=env_mig,
-            cwd="/home/kam/Desktop/files (6)/backend",
+            cwd=_backend_cwd,
             capture_output=True,
             text=True,
         )
@@ -177,6 +180,8 @@ import os, sys, json, time, uuid
 os.environ['DATABASE_URL'] = {repr(db_url)}
 
 from app.db.session import SessionLocal
+from app.db import models
+from app.core.tenant_context import TenantContext, ContextLifecycle, current_tenant_ctx
 from app.db.models import TargetProfile, TestLedger, FindingMemory
 from app.nexus.models import MissionState, MissionStep, EvidenceItem
 from app.nexus.validation import sign_validator_record, resolve_verified_execution
@@ -185,6 +190,11 @@ from app.services.security_memory import (
     compute_test_signature, compute_finding_fingerprint
 )
 
+current_tenant_ctx.set(TenantContext(
+    user_id=1, username='admin', organization_id=models.LEGACY_ORG_ID,
+    workspace_id=models.LEGACY_WS_ID, organization_role='owner',
+    workspace_role='lead', scope='workspace', lifecycle=ContextLifecycle(context_type='test')
+))
 pid = os.getpid()
 db = SessionLocal()
 origin = {repr(origin)}
@@ -269,7 +279,7 @@ print(json.dumps(out))
 
         res_a = subprocess.run(
             [sys.executable, "-c", script_process_a],
-            cwd="/home/kam/Desktop/files (6)/backend",
+            cwd=_backend_cwd,
             capture_output=True,
             text=True,
         )
@@ -288,9 +298,16 @@ import os, sys, json
 os.environ['DATABASE_URL'] = {repr(db_url)}
 
 from app.db.session import SessionLocal
+from app.db import models
+from app.core.tenant_context import TenantContext, ContextLifecycle, current_tenant_ctx
 from app.db.models import TargetProfile, TestLedger, FindingMemory
 from app.services.security_memory import load_target_memory
 
+current_tenant_ctx.set(TenantContext(
+    user_id=1, username='admin', organization_id=models.LEGACY_ORG_ID,
+    workspace_id=models.LEGACY_WS_ID, organization_role='owner',
+    workspace_role='lead', scope='workspace', lifecycle=ContextLifecycle(context_type='test')
+))
 pid = os.getpid()
 db = SessionLocal()
 origin = {repr(origin)}
@@ -332,7 +349,7 @@ print(json.dumps(out))
 
         res_b = subprocess.run(
             [sys.executable, "-c", script_process_b],
-            cwd="/home/kam/Desktop/files (6)/backend",
+            cwd=_backend_cwd,
             capture_output=True,
             text=True,
         )
@@ -368,7 +385,7 @@ class TestFindingTrustBoundary:
         origin = "http://127.0.0.1:3000"
 
         subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"],
-                       env=dict(os.environ, DATABASE_URL=db_url), cwd="/home/kam/Desktop/files (6)/backend", check=True)
+                       env=dict(os.environ, DATABASE_URL=db_url), cwd=_BACKEND_DIR, check=True)
 
         from sqlalchemy import create_engine
         from sqlalchemy.orm import sessionmaker
@@ -402,7 +419,7 @@ class TestFindingTrustBoundary:
         origin = "http://127.0.0.1:3000"
 
         subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"],
-                       env=dict(os.environ, DATABASE_URL=db_url), cwd="/home/kam/Desktop/files (6)/backend", check=True)
+                       env=dict(os.environ, DATABASE_URL=db_url), cwd=_BACKEND_DIR, check=True)
 
         from sqlalchemy import create_engine
         from sqlalchemy.orm import sessionmaker
@@ -433,7 +450,7 @@ class TestFindingTrustBoundary:
         origin = "http://127.0.0.1:3000"
 
         subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"],
-                       env=dict(os.environ, DATABASE_URL=db_url), cwd="/home/kam/Desktop/files (6)/backend", check=True)
+                       env=dict(os.environ, DATABASE_URL=db_url), cwd=_BACKEND_DIR, check=True)
 
         from sqlalchemy import create_engine
         from sqlalchemy.orm import sessionmaker
@@ -524,7 +541,7 @@ class TestFindingTrustBoundary:
         origin = "http://127.0.0.1:3000"
 
         subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"],
-                       env=dict(os.environ, DATABASE_URL=db_url), cwd="/home/kam/Desktop/files (6)/backend", check=True)
+                       env=dict(os.environ, DATABASE_URL=db_url), cwd=_BACKEND_DIR, check=True)
 
         from sqlalchemy import create_engine
         from sqlalchemy.orm import sessionmaker
@@ -725,7 +742,7 @@ class TestMemorySynchronizationAndLedgerIntegrity:
         origin = "http://127.0.0.1:3000"
 
         subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"],
-                       env=dict(os.environ, DATABASE_URL=db_url), cwd="/home/kam/Desktop/files (6)/backend", check=True)
+                       env=dict(os.environ, DATABASE_URL=db_url), cwd=_BACKEND_DIR, check=True)
 
         from sqlalchemy import create_engine
         from sqlalchemy.orm import sessionmaker
@@ -754,7 +771,7 @@ class TestMemorySynchronizationAndLedgerIntegrity:
         origin = "http://127.0.0.1:3000"
 
         subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"],
-                       env=dict(os.environ, DATABASE_URL=db_url), cwd="/home/kam/Desktop/files (6)/backend", check=True)
+                       env=dict(os.environ, DATABASE_URL=db_url), cwd=_BACKEND_DIR, check=True)
 
         from sqlalchemy import create_engine
         from sqlalchemy.orm import sessionmaker
@@ -793,7 +810,7 @@ class TestSecretRedactionAudit:
         origin = "http://127.0.0.1:3000"
 
         subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"],
-                       env=dict(os.environ, DATABASE_URL=db_url), cwd="/home/kam/Desktop/files (6)/backend", check=True)
+                       env=dict(os.environ, DATABASE_URL=db_url), cwd=_BACKEND_DIR, check=True)
 
         from sqlalchemy import create_engine
         from sqlalchemy.orm import sessionmaker

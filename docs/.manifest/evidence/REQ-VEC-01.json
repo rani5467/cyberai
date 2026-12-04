@@ -2,17 +2,17 @@
   "requirement_id": "REQ-VEC-01",
   "verification_level": "integration",
   "verification_command": "python3 -m pytest backend/tests/test_persistent_security_memory.py",
-  "executed_at": "2026-10-24T09:22:25.865351+00:00",
-  "source_revision": "de9a6de5b4a1fba1af4440d20e127f3c56a4fa89",
+  "executed_at": "2026-12-04T16:25:02.001115+00:00",
+  "source_revision": "7641c3a4be9d6fc246aa55bc765593fa37105957",
   "source_fingerprints": {
-    "backend/app/services/security_memory.py": "af5d551406be7867ffebacbb91d5bb3df7240bc86a5c4acc239abbe4a9d10a05"
+    "backend/app/services/security_memory.py": "94a6b2e7d79fcc7edbdb8e6e3e927740753f17954881ac165ffa931910889f9a"
   },
-  "duration_sec": 9.412,
+  "duration_sec": 9.549,
   "exit_code": 0,
   "status": "PASSED",
   "test_count": 21,
   "assertions_verified": true,
-  "output_summary": "db.commit() | -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html | ======================= 21 passed, 10 warnings in 0.45s ========================",
+  "output_summary": "db.commit() | -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html | ======================= 21 passed, 12 warnings in 0.63s ========================",
   "environment": {
     "os": "Linux",
     "python": "3.13"

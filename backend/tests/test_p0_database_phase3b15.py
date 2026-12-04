@@ -375,6 +375,10 @@ def test_rollback_barrier_postgresql_18_disposable_cluster():
 # Test 4: Read-Only Live Database Catalog & Accounting Inspection
 # ─────────────────────────────────────────────────────────────────────────────
 
+@pytest.mark.skipif(
+    os.environ.get("AEGISCORE_ALLOW_LIVE_DB_TEST") != "1",
+    reason="Live cyberai.db verification disabled unless AEGISCORE_ALLOW_LIVE_DB_TEST=1",
+)
 def test_live_database_schema_and_triggers_phase3b15():
     """Verify live cyberai.db has valid schema, zero FK errors, trg_workspace_immutable_org, and 6,493 rows."""
     live_db_path = os.path.join(backend_dir, "cyberai.db")

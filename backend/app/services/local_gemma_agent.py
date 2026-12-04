@@ -170,26 +170,98 @@ def get_candidate_models(
             local_db.close()
 
 
+def resolve_model_alias(
+    model: Optional[str],
+    *,
+    strict: bool = False,
+) -> Optional[str]:
+    """Delegate to the single canonical alias resolver in provider_router."""
+    from app.services.provider_router import resolve_model_alias as _canonical_resolve
+    return _canonical_resolve(model, strict=strict)
+
+
+def _extract_provider_metadata(exc: Exception) -> Optional[Dict[str, object]]:
+    """Delegate to the single authoritative provider metadata extractor."""
+    from app.services.provider_router import extract_provider_metadata
+    return extract_provider_metadata(exc)
+
+
 async def call_litellm(
     message: str,
     system_prompt: Optional[str] = None,
     format_type: Optional[str] = None,
     organization_id: Optional[str] = None,
-) -> Dict[str, str]:
+    model: Optional[str] = None,
+    strict_model: bool = False,
+) -> Dict[str, object]:
     """
     Unified entry point for AI reasoning using LiteLLM.
-    Handles multi-provider rotation, 429 retries, and failover.
+    Routes via the authoritative ProviderRouter (with tenant-isolated health
+    and cooldown tracking) while preserving Stage 2 attribution & strictness.
     """
-    from app.services.provider_router import get_router, classify_failure
+    import inspect
+    from app.services.provider_router import (
+        ProviderRouter,
+        get_router,
+        classify_failure_detail,
+        POLICY_DENIED,
+        APPLICATION_ERROR,
+        STRUCTURED_OUTPUT,
+        SCOPE_NONE,
+    )
 
     final_system = system_prompt or HEXSTRIKE_SYSTEM_PROMPT
     active_org_id, caller_user = _resolve_active_org_id(organization_id)
+    requested_model = (model or "").strip() or None
 
-    # [PROVIDER ROUTER] - Candidate queue from key presence, health-ordered
-    candidates = get_candidate_models(organization_id=active_org_id)
     router = get_router()
-    model_queue = await router.select_models(candidates)
-    
+    _supports_plan_route = isinstance(router, ProviderRouter) or (
+        hasattr(router, "plan_route")
+        and inspect.iscoroutinefunction(getattr(router, "plan_route", None))
+    )
+    if _supports_plan_route:
+        decision = await router.plan_route(
+            requested_model=requested_model,
+            strict_model=bool(strict_model),
+            organization_id=active_org_id,
+            candidate_loader=lambda org_id: get_candidate_models(organization_id=org_id),
+        )
+        resolved_model = decision.resolved_model
+        model_queue = list(decision.model_queue)
+        intended_primary = decision.intended_primary
+        pre_demoted_from = decision.pre_demoted_from
+    else:
+        # Backward compatibility for minimal dummy routers in legacy unit tests.
+        resolved_model = resolve_model_alias(requested_model, strict=bool(strict_model))
+        if strict_model:
+            if not resolved_model:
+                raise ValueError(
+                    "strict_model=True requires an explicit model name or configured HEXSTRIKE_PRIMARY_MODEL."
+                )
+            model_queue = [resolved_model]
+            intended_primary = resolved_model
+            pre_demoted_from = None
+        else:
+            candidates = get_candidate_models(organization_id=active_org_id)
+            selected_queue = await router.select_models(candidates)
+            if resolved_model:
+                model_queue = [resolved_model] + [m for m in selected_queue if m != resolved_model]
+                intended_primary = resolved_model
+                pre_demoted_from = None
+            else:
+                model_queue = selected_queue
+                intended_primary = selected_queue[0] if selected_queue else None
+                pre_demoted_from = (
+                    candidates[0]
+                    if (
+                        candidates
+                        and router.in_cooldown(candidates[0])
+                        and selected_queue
+                        and selected_queue[0] != candidates[0]
+                    )
+                    else None
+                )
+
     # [LOOP PREVENTION] - Process-global config.MISSION_HISTORY is disabled for tenant isolation
     history_context = ""
 
@@ -199,15 +271,40 @@ async def call_litellm(
     ]
 
     import random
-    
+    import inspect
+
+    _in_cd_accepts_org = "organization_id" in inspect.signature(router.in_cooldown).parameters
+    _rec_ok_accepts_org = "organization_id" in inspect.signature(router.record_success).parameters
+    _rec_fail_sig = inspect.signature(router.record_failure).parameters
+    _rec_fail_accepts_org = "organization_id" in _rec_fail_sig
+
+    def _is_cooling(m: str) -> bool:
+        return (
+            router.in_cooldown(m, organization_id=active_org_id)
+            if _in_cd_accepts_org
+            else router.in_cooldown(m)
+        )
+
+    all_cooling = bool(model_queue) and all(_is_cooling(m) for m in model_queue)
     last_error = None
+    cooldown_skips: List[str] = []
+    failed_attempts: List[Tuple[str, str]] = []
     start_time = time.time()
-    for attempt, model in enumerate(model_queue):
-        # Models in cooldown are skipped until their cooldown expires
-        if router.in_cooldown(model):
-            logger.info("AegisCore AI: Model %s in cooldown, skipping.", model)
-            continue
-        provider = vault.get_provider_for_model(model)
+    for attempt, current_model in enumerate(model_queue):
+        # Models in global or tenant cooldown are skipped when at least one non-cooling
+        # candidate exists; if every candidate is cooling in non-strict mode, attempt
+        # them in router-selected order as a last resort.
+        is_cooling = _is_cooling(current_model)
+        if is_cooling:
+            if strict_model:
+                raise RuntimeError(
+                    f"Requested strict model '{current_model}' is currently in cooldown."
+                )
+            if not all_cooling:
+                cooldown_skips.append(current_model)
+                logger.info("AegisCore AI: Model %s in cooldown, skipping.", current_model)
+                continue
+        provider = vault.get_provider_for_model(current_model)
         if provider and active_org_id:
             api_key = vault.get_runtime_credential(
                 provider,
@@ -216,11 +313,12 @@ async def call_litellm(
             )
         else:
             api_key = None
+        has_tenant_cred = bool(api_key)
         try:
-            logger.info("AegisCore AI: Attempting reasoning via %s...", model)
+            logger.info("AegisCore AI: Attempting reasoning via %s...", current_model)
             
             call_kwargs = {
-                "model": model,
+                "model": current_model,
                 "messages": messages,
                 "temperature": 0.3,
                 "max_tokens": config.AI_COMPLETION_MAX_TOKENS,
@@ -241,13 +339,33 @@ async def call_litellm(
                 # next model in the queue instead of returning emptiness
                 # upstream (this previously stalled missions when a provider
                 # degraded mid-run).
-                logger.warning("AegisCore AI: Model %s returned empty content; failing over.", model)
+                logger.warning("AegisCore AI: Model %s returned empty content; failing over.", current_model)
                 try:
-                    await router.record_failure(model, "empty content")
+                    if _rec_fail_accepts_org:
+                        await router.record_failure(
+                            current_model,
+                            "empty content",
+                            organization_id=active_org_id,
+                            has_tenant_credential=has_tenant_cred,
+                        )
+                    else:
+                        await router.record_failure(current_model, "empty content")
                 except Exception:
                     pass
+                failed_attempts.append((current_model, "empty_content"))
                 last_error = "empty content"
+                if strict_model:
+                    break
                 continue
+
+            raw_reported = getattr(response, "model", None)
+            actual_model = (
+                raw_reported.strip()
+                if isinstance(raw_reported, str) and raw_reported.strip()
+                else None
+            )
+            actual_model_verified = actual_model is not None
+            model_used = actual_model or current_model
 
             # P7 MODEL-QUALITY instrumentation: per-completion usage line
             # & TokenAccounting integration
@@ -265,11 +383,11 @@ async def call_litellm(
                 logger.info(
                     "AI_USAGE model=%s latency_ms=%d prompt_tokens=%s "
                     "completion_tokens=%s reasoning_tokens=%s total_tokens=%s",
-                    model, int(latency * 1000),
+                    model_used, int(latency * 1000),
                     _prompt_tok, _comp_tok, _reasoning_tok, _total_tok)
                 from app.nexus.token_tracker import token_tracker
                 token_tracker.record_call(
-                    model=model,
+                    model=model_used,
                     prompt_tokens=_prompt_tok,
                     completion_tokens=_comp_tok,
                     reasoning_tokens=_reasoning_tok,
@@ -314,12 +432,46 @@ async def call_litellm(
             clean_response = re.sub(r"<\|think\|>.*?<\|/think\|>", "", full_text, flags=re.DOTALL)
             clean_response = re.sub(r"<\|execute\|>.*?<\|/execute\|>", "", clean_response, flags=re.DOTALL).strip()
             
-            await router.record_success(model, latency)
+            if _rec_ok_accepts_org:
+                await router.record_success(current_model, latency, organization_id=active_org_id)
+            else:
+                await router.record_success(current_model, latency)
+            did_fallback = (not strict_model) and bool(
+                (intended_primary and current_model != intended_primary)
+                or cooldown_skips
+                or failed_attempts
+                or pre_demoted_from
+            )
+            fallback_from: Optional[str] = None
+            fallback_reason: Optional[str] = None
+            if did_fallback:
+                if cooldown_skips and cooldown_skips[0] == intended_primary:
+                    fallback_from = cooldown_skips[0]
+                    fallback_reason = "cooldown"
+                elif failed_attempts:
+                    fallback_from, fallback_reason = failed_attempts[0]
+                elif cooldown_skips:
+                    fallback_from = cooldown_skips[0]
+                    fallback_reason = "cooldown"
+                elif pre_demoted_from:
+                    fallback_from = pre_demoted_from
+                    fallback_reason = "cooldown"
+                else:
+                    fallback_from = intended_primary
+                    fallback_reason = "failover"
             return {
                 "thought": thought,
                 "response": clean_response or full_text,
                 "command": command,
-                "model_used": model,
+                "requested_model": requested_model,
+                "resolved_model": resolved_model,
+                "selected_model": current_model,
+                "actual_model": actual_model,
+                "actual_model_verified": actual_model_verified,
+                "model_used": model_used,
+                "fallback": did_fallback,
+                "fallback_from": fallback_from,
+                "fallback_reason": fallback_reason,
                 "latency": latency,
                 "usage": {
                     "prompt_tokens": _prompt_tok,
@@ -332,9 +484,36 @@ async def call_litellm(
             
         except Exception as e:
             safe_err = vault.redact_secrets(str(e))
-            logger.error("AegisCore AI: Model %s failed: %s", model, safe_err)
+            logger.error("AegisCore AI: Model %s failed: %s", current_model, safe_err)
             last_error = safe_err
-            await router.record_failure(model, safe_err)
+            provider_meta = _extract_provider_metadata(e)
+            detail = classify_failure_detail(
+                safe_err,
+                organization_id=active_org_id,
+                has_tenant_credential=has_tenant_cred,
+                provider_metadata=provider_meta,
+                exc=e,
+            )
+            if detail.category in (POLICY_DENIED, APPLICATION_ERROR):
+                break
+            if detail.degrades_health and detail.scope != SCOPE_NONE:
+                failed_attempts.append((current_model, detail.category))
+                if _rec_fail_accepts_org:
+                    await router.record_failure(
+                        current_model,
+                        safe_err,
+                        organization_id=active_org_id,
+                        has_tenant_credential=has_tenant_cred,
+                        provider_metadata=provider_meta,
+                        exc=e,
+                    )
+                else:
+                    await router.record_failure(current_model, safe_err)
+            elif detail.category == STRUCTURED_OUTPUT:
+                # Telemetry/failover without degrading tenant or global cooldowns.
+                failed_attempts.append((current_model, detail.category))
+            if strict_model:
+                break
             
             # Jittered back-off before trying next model (capped at 4s)
             wait_time = min(2 ** attempt, 4) + random.uniform(0.5, 1.5)
@@ -344,14 +523,24 @@ async def call_litellm(
         finally:
             del api_key
 
-    tried = ", ".join(candidates)
-    raise Exception(f"All models in the switchboard failed. Tried: {tried}. Last error: {last_error}")
+    tried = ", ".join(model_queue)
+    detail_err = last_error or "All candidate models unavailable or in cooldown"
+    raise Exception(f"All models in the switchboard failed. Tried: {tried or 'none'}. Last error: {detail_err}")
 
 async def call_local_gemma(
     message: str,
     system_prompt: Optional[str] = None,
     format_type: Optional[str] = None,
     organization_id: Optional[str] = None,
-) -> Dict[str, str]:
+    model: Optional[str] = None,
+    strict_model: bool = False,
+) -> Dict[str, object]:
     """Legacy wrapper for compatibility with existing modules."""
-    return await call_litellm(message, system_prompt, format_type, organization_id=organization_id)
+    return await call_litellm(
+        message,
+        system_prompt,
+        format_type,
+        organization_id=organization_id,
+        model=model,
+        strict_model=strict_model,
+    )

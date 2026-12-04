@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "registry_schema_version": "1.0.0",
-  "last_updated": "2026-10-24T09:22:25.865351+00:00",
-  "evaluated_at": "2026-10-24T09:22:25.865351+00:00",
+  "last_updated": "2026-12-04T21:08:42.370784+00:00",
+  "evaluated_at": "2026-12-04T21:08:42.370784+00:00",
   "target_profiles": {
     "single_node": {
       "name": "Single-Node Production Deployment",
@@ -51,7 +51,7 @@
       ],
       "waiver": null,
       "last_result": "PASSED",
-      "last_verified_at": "2026-10-24T09:22:25.865351+00:00"
+      "last_verified_at": "2026-12-04T16:24:28.998167+00:00"
     },
     {
       "id": "REQ-CFG-01",
@@ -75,7 +75,7 @@
       ],
       "waiver": null,
       "last_result": "PASSED",
-      "last_verified_at": "2026-10-24T09:22:25.865351+00:00"
+      "last_verified_at": "2026-12-04T16:24:29.915846+00:00"
     },
     {
       "id": "REQ-NET-01",
@@ -132,7 +132,7 @@
       ],
       "waiver": null,
       "last_result": "PASSED",
-      "last_verified_at": "2026-10-24T09:22:25.865351+00:00"
+      "last_verified_at": "2026-12-04T16:24:30.854290+00:00"
     },
     {
       "id": "REQ-BRW-02",
@@ -156,7 +156,7 @@
       ],
       "waiver": null,
       "last_result": "PASSED",
-      "last_verified_at": "2026-10-24T09:22:25.865351+00:00"
+      "last_verified_at": "2026-12-04T16:24:31.855647+00:00"
     },
     {
       "id": "REQ-PRV-01",
@@ -180,7 +180,7 @@
       ],
       "waiver": null,
       "last_result": "PASSED",
-      "last_verified_at": "2026-10-24T09:22:25.865351+00:00"
+      "last_verified_at": "2026-12-04T16:24:41.546850+00:00"
     },
     {
       "id": "REQ-STM-01",
@@ -204,7 +204,7 @@
       ],
       "waiver": null,
       "last_result": "PASSED",
-      "last_verified_at": "2026-10-24T09:22:25.865351+00:00"
+      "last_verified_at": "2026-12-04T16:24:52.357548+00:00"
     },
     {
       "id": "REQ-DB-01",
@@ -229,7 +229,7 @@
       ],
       "waiver": null,
       "last_result": "PASSED",
-      "last_verified_at": "2026-10-24T09:22:25.865351+00:00"
+      "last_verified_at": "2026-12-04T16:24:52.451103+00:00"
     },
     {
       "id": "REQ-DB-02",
@@ -283,7 +283,7 @@
       ],
       "waiver": null,
       "last_result": "PASSED",
-      "last_verified_at": "2026-10-24T09:22:25.865351+00:00"
+      "last_verified_at": "2026-12-04T16:25:02.001115+00:00"
     },
     {
       "id": "REQ-VEC-02",
@@ -339,7 +339,7 @@
       ],
       "waiver": null,
       "last_result": "PASSED",
-      "last_verified_at": "2026-10-24T09:22:25.865351+00:00"
+      "last_verified_at": "2026-12-04T16:25:12.603467+00:00"
     },
     {
       "id": "REQ-DAG-01",
@@ -364,7 +364,7 @@
       ],
       "waiver": null,
       "last_result": "PASSED",
-      "last_verified_at": "2026-10-24T09:22:25.865351+00:00"
+      "last_verified_at": "2026-12-04T16:25:22.228917+00:00"
     },
     {
       "id": "REQ-SCP-01",
@@ -419,7 +419,7 @@
       ],
       "waiver": null,
       "last_result": "PASSED",
-      "last_verified_at": "2026-10-24T09:22:25.865351+00:00"
+      "last_verified_at": "2026-12-04T16:25:22.484756+00:00"
     },
     {
       "id": "REQ-API-02",
@@ -450,7 +450,7 @@
       ],
       "waiver": null,
       "last_result": "PASSED",
-      "last_verified_at": "2026-10-24T09:22:25.865351+00:00"
+      "last_verified_at": "2026-12-04T16:25:31.461749+00:00"
     },
     {
       "id": "REQ-API-03",
@@ -508,7 +508,7 @@
       ],
       "waiver": null,
       "last_result": "PASSED",
-      "last_verified_at": "2026-10-24T09:22:25.865351+00:00"
+      "last_verified_at": "2026-12-04T20:14:36.761562+00:00"
     },
     {
       "id": "REQ-FE-02",
@@ -536,7 +536,7 @@
       ],
       "waiver": null,
       "last_result": "PASSED",
-      "last_verified_at": "2026-10-24T09:22:25.865351+00:00"
+      "last_verified_at": "2026-12-04T20:15:37.010288+00:00"
     },
     {
       "id": "REQ-FE-03",
@@ -561,7 +561,7 @@
       ],
       "waiver": null,
       "last_result": "PASSED",
-      "last_verified_at": "2026-10-24T09:22:25.865351+00:00"
+      "last_verified_at": "2026-12-04T20:15:40.981417+00:00"
     },
     {
       "id": "REQ-FE-04",
@@ -617,7 +617,7 @@
       ],
       "waiver": null,
       "last_result": "PASSED",
-      "last_verified_at": "2026-10-24T09:22:25.865351+00:00"
+      "last_verified_at": "2026-12-04T19:55:06.797657+00:00"
     },
     {
       "id": "REQ-RES-01",
@@ -642,7 +642,7 @@
       ],
       "waiver": null,
       "last_result": "PASSED",
-      "last_verified_at": "2026-10-24T09:22:25.865351+00:00"
+      "last_verified_at": "2026-12-04T16:26:42.393243+00:00"
     },
     {
       "id": "REQ-SCH-01",
@@ -695,7 +695,7 @@
       ],
       "waiver": null,
       "last_result": "PASSED",
-      "last_verified_at": "2026-10-24T09:22:25.865351+00:00"
+      "last_verified_at": "2026-12-04T19:55:17.083487+00:00"
     },
     {
       "id": "REQ-DOC-02",
@@ -720,7 +720,7 @@
       ],
       "waiver": null,
       "last_result": "PASSED",
-      "last_verified_at": "2026-10-24T09:27:36.060037+00:00"
+      "last_verified_at": "2026-12-04T21:08:42.370784+00:00"
     },
     {
       "id": "REQ-WS-01",

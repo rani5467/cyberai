@@ -23,9 +23,12 @@ from alembic import command
 from alembic.script import ScriptDirectory
 
 
+_BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
 def get_alembic_config(db_url: str) -> Config:
-    config = Config("backend/alembic.ini")
-    config.set_main_option("script_location", "backend/migrations")
+    config = Config(os.path.join(_BACKEND_DIR, "alembic.ini"))
+    config.set_main_option("script_location", os.path.join(_BACKEND_DIR, "migrations"))
     config.set_main_option("sqlalchemy.url", db_url)
     return config
 
@@ -36,8 +39,8 @@ def get_alembic_config(db_url: str) -> Config:
 
 def test_alembic_history_integrity():
     """Verify single linear migration history with no branches and correct down-revisions."""
-    config = Config("backend/alembic.ini")
-    config.set_main_option("script_location", "backend/migrations")
+    config = Config(os.path.join(_BACKEND_DIR, "alembic.ini"))
+    config.set_main_option("script_location", os.path.join(_BACKEND_DIR, "migrations"))
     script = ScriptDirectory.from_config(config)
 
     # 1. Single head check
@@ -400,6 +403,10 @@ def test_postgresql_18_disposable_cluster_phase3b12():
 # Task 5: Live Database Catalog & Accounting Audit
 # ─────────────────────────────────────────────────────────────────────────────
 
+@pytest.mark.skipif(
+    os.environ.get("AEGISCORE_ALLOW_LIVE_DB_TEST") != "1",
+    reason="Live cyberai.db verification disabled unless AEGISCORE_ALLOW_LIVE_DB_TEST=1",
+)
 def test_live_database_accounting_and_integrity():
     """Verify live cyberai.db has valid schema, zero FK errors, 4 triggers, and exact row counts."""
     live_db_path = "backend/cyberai.db"

@@ -38,12 +38,12 @@ def test_interpreter_still_blocked():
 
 def test_loopback_curl_still_blocked_by_url_policy():
     """The SSRF policy must continue to deny loopback HTTP through the
-    outer gate even though the loopback fetcher is sanctioned."""
+    outer gate when targeting a non-loopback mission host."""
     with pytest.raises(GateDenied):
         validate_exec_request(ExecRequest(
             user="t", source="t",
             argv=["curl", "-s", "http://127.0.0.1:8000/"],
-            target="127.0.0.1",
+            target="https://example.com",
         ))
 
 

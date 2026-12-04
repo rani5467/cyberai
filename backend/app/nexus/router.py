@@ -38,68 +38,140 @@ class ProviderTemporaryFailure(Exception):
 
 import threading
 
+# Legacy mirror of unscoped/global cooldown metadata for existing diagnostic callers/tests.
+# Authoritative health & cooldown tracking (with strict tenant isolation) lives in
+# app.services.provider_router.ProviderRouter.
 _model_cooldown_lock = threading.Lock()
 # model -> {"until": epoch_s, "consecutive": int, "events": int}
 _model_cooldowns: Dict[str, Dict[str, float]] = {}
 
-# Cooldown base seconds per provider_router failure category (mirrors
-# _COOLDOWN_BASE there; slightly tighter so transient 429s recover within a
-# single benchmark mission).
-_COOLDOWN_BASE_SECONDS = {
-    "rate_limit": 45.0,
-    "credits": 600.0,
-    "unavailable": 1800.0,
-    "connection": 20.0,
-    "timeout": 30.0,
-    "structured_output": 10.0,
-    "other": 15.0,
-}
 _COOLDOWN_ESCALATION_CAP = 4          # 2^n backoff cap
 _MAX_MODEL_COOLDOWN_EVENTS = 4        # per model per mission; then dropped
 
 
-def reset_model_blacklist():
-    """Call at mission start to clear all cooldown state."""
-    global _model_cooldowns
-    with _model_cooldown_lock:
-        _model_cooldowns = {}
-
-
-def blacklist_model(model: str, error: str = "") -> float:
-    """Place a model on a BOUNDED cooldown (never mission-long).
-
-    Returns the cooldown length in seconds. After
-    ``_MAX_MODEL_COOLDOWN_EVENTS`` events for the same model the cooldown
-    becomes permanent-for-the-mission (bounded degradation, still no infinite
-    retry). Every transition is written to telemetry."""
+def _sync_backdated_legacy_cooldowns() -> None:
+    """Pop expired legacy _model_cooldowns entries and clear ONLY their matching ProviderRouter bucket."""
     from time import time as _now
-    from app.services.provider_router import classify_failure
-    category = classify_failure(error or "")
-    base = _COOLDOWN_BASE_SECONDS.get(category, _COOLDOWN_BASE_SECONDS["other"])
+    from app.services.provider_router import (
+        get_router,
+        _is_valid_finite_timestamp,
+        SCOPE_GLOBAL,
+        SCOPE_TENANT,
+        UNSCOPED_TENANT,
+    )
+    now = _now()
     with _model_cooldown_lock:
-        rec = _model_cooldowns.setdefault(
-            model, {"until": 0.0, "consecutive": 0, "events": 0})
-        rec["consecutive"] = int(rec["consecutive"]) + 1
-        rec["events"] = int(rec["events"]) + 1
-        permanent = rec["events"] >= _MAX_MODEL_COOLDOWN_EVENTS
-        if permanent:
-            seconds = float(2 ** 31)      # effectively mission-long, capped
-        else:
-            seconds = min(base * (2 ** min(int(rec["consecutive"]) - 1,
-                                           _COOLDOWN_ESCALATION_CAP)),
-                          max(_COOLDOWN_BASE_SECONDS.values()))
-        rec["until"] = _now() + seconds
+        expired_items = [
+            (m, dict(rec))
+            for m, rec in list(_model_cooldowns.items())
+            if rec.get("until", 0.0) <= now
+        ]
+        for m, _ in expired_items:
+            _model_cooldowns.pop(m, None)
+
+    if not expired_items:
+        return
+
+    router = get_router()
+    for m, rec in expired_items:
+        expected_until = rec.get("router_until")
+        # Never clear ProviderRouter state if expected_until is missing, None, or non-finite.
+        if not _is_valid_finite_timestamp(expected_until):
+            continue
+        rec_scope = rec.get("scope") or SCOPE_TENANT
+        rec_org = rec.get("org_bucket") or (None if rec_scope == SCOPE_GLOBAL else UNSCOPED_TENANT)
+        if hasattr(router, "_clear_exact_bucket_cooldown_sync"):
+            router._clear_exact_bucket_cooldown_sync(
+                m,
+                scope=rec_scope,
+                org_bucket=rec_org if rec_scope == SCOPE_TENANT else None,
+                expected_until_lte=expected_until,
+            )
+        elif hasattr(router, "clear_model_cooldown_sync"):
+            router.clear_model_cooldown_sync(
+                m,
+                organization_id=rec_org if rec_scope == SCOPE_TENANT else None,
+                scope=rec_scope,
+                expected_until_lte=expected_until,
+            )
+
+
+def reset_model_blacklist(organization_id: Optional[str] = None):
+    """Call at mission start (or config update) to clear cooldown state."""
+    global _model_cooldowns
+    if organization_id is None:
+        with _model_cooldown_lock:
+            _model_cooldowns = {}
+    from app.services.provider_router import reset_router
+    reset_router(organization_id=organization_id)
+
+
+def blacklist_model(
+    model: str,
+    error: str = "",
+    *,
+    organization_id: Optional[str] = None,
+    has_tenant_credential: Optional[bool] = None,
+    provider_metadata: Optional[Dict[str, Any]] = None,
+    exc: Optional[BaseException] = None,
+) -> float:
+    """Record a failure & bounded cooldown through authoritative ProviderRouter."""
+    from time import time as _now
+    from app.services.provider_router import (
+        get_router,
+        resolve_effective_org_id,
+        SCOPE_GLOBAL,
+        SCOPE_NONE,
+        UNSCOPED_TENANT,
+    )
+    eff_org = resolve_effective_org_id(organization_id)
+    router = get_router()
+    classification = router.record_failure_sync(
+        model,
+        error or "",
+        organization_id=eff_org,
+        has_tenant_credential=has_tenant_credential,
+        provider_metadata=provider_metadata,
+        exc=exc,
+    )
+    if classification.scope == SCOPE_NONE or not classification.degrades_health:
+        return 0.0
+
+    _, c_scope, router_until = router.cooldown_info(model, organization_id=eff_org)
+    now = _now()
+    seconds = max(0.0, router_until - now)
+
+    health_bucket = router.get_health(model, organization_id=eff_org, scope=c_scope)
+    events_count = int(getattr(health_bucket, "consecutive_failures", 1) or 1)
+    permanent = False
+
+    # Mirror only unscoped or genuinely global cooldowns into legacy _model_cooldowns
+    # with the exact finite ProviderRouter timestamp (never 2**31 or tenant leaks).
+    if eff_org is None or c_scope == SCOPE_GLOBAL:
+        with _model_cooldown_lock:
+            _model_cooldowns[model] = {
+                "until": router_until,
+                "router_until": router_until,
+                "scope": c_scope or SCOPE_GLOBAL,
+                "org_bucket": None if c_scope == SCOPE_GLOBAL else UNSCOPED_TENANT,
+                "consecutive": events_count,
+                "events": events_count,
+            }
+
     logger.warning(
         f"Model {model} cooling down {seconds:.0f}s "
-        f"(category={category or 'unknown'}, event={rec['events']}"
-        f"{' PERMANENT' if permanent else ''})")
+        f"(category={classification.category or 'unknown'}, scope={classification.scope}, "
+        f"event={events_count})"
+    )
     try:
         tracer.log_model_call({
             "event": "model_cooldown",
             "model": model,
-            "failure_category": category,
+            "failure_category": classification.category,
+            "failure_scope": classification.scope,
+            "tenant_scoped": classification.scope == "tenant",
             "cooldown_seconds": round(seconds, 1),
-            "cooldown_event_count": rec["events"],
+            "cooldown_event_count": events_count,
             "permanent": bool(permanent),
         })
     except Exception:
@@ -107,26 +179,28 @@ def blacklist_model(model: str, error: str = "") -> float:
     return seconds
 
 
-def model_available(model: str) -> bool:
-    """True when the model is not inside a cooldown window."""
-    from time import time as _now
-    with _model_cooldown_lock:
-        rec = _model_cooldowns.get(model)
-    return not (rec and rec["until"] > _now())
+def model_available(model: str, *, organization_id: Optional[str] = None) -> bool:
+    """True when the model is not inside a global or caller-tenant cooldown window."""
+    if organization_id is None:
+        _sync_backdated_legacy_cooldowns()
+    import inspect
+    from app.services.provider_router import get_router
+    r = get_router()
+    if "organization_id" in inspect.signature(r.in_cooldown).parameters:
+        return not r.in_cooldown(model, organization_id=organization_id)
+    return not r.in_cooldown(model)
 
 
-def _queue_with_cooldowns(model_queue):
-    """Filter a candidate queue by cooldown; if EVERY entry is cooling, keep
-    them ordered by soonest expiry (a last-resort attempt always exists)."""
-    from time import time as _now
-    with _model_cooldown_lock:
-        snapshot = {m: dict(v) for m, v in _model_cooldowns.items()}
-    avail = [m for m in model_queue
-             if not (snapshot.get(m, {}).get("until", 0) > _now())]
-    if avail:
-        return avail
-    return sorted(model_queue,
-                  key=lambda m: snapshot.get(m, {}).get("until", 0.0))
+def _queue_with_cooldowns(model_queue, *, organization_id: Optional[str] = None):
+    """Order candidate queue using ProviderRouter (healthy first, cooling tail as last resort)."""
+    if organization_id is None:
+        _sync_backdated_legacy_cooldowns()
+    from app.services.provider_router import get_router
+    r = get_router()
+    if hasattr(r, "select_models_sync"):
+        return r.select_models_sync(list(model_queue), organization_id=organization_id)
+    avail = [m for m in model_queue if not r.in_cooldown(m)]
+    return avail or list(model_queue)
 
 logger = logging.getLogger(__name__)
 
@@ -162,48 +236,183 @@ class TaskComplexity(Enum):
     REFLEXIVE = "e2b"
     COGNITIVE = "e4b"
 
-async def generate_ai_response(model: str, prompt: str, system: str = "", format_type: str = "") -> str:
+def resolve_model_name(model: Optional[str], *, strict: bool = False) -> Optional[str]:
+    """Resolve logical model aliases while preserving explicit model identifiers."""
+    from app.services.local_gemma_agent import resolve_model_alias
+    return resolve_model_alias(model, strict=strict)
+
+
+async def generate_ai_response(
+    model: str,
+    prompt: str,
+    system: str = "",
+    format_type: str = "",
+    strict_model: Optional[bool] = None,
+    organization_id: Optional[str] = None,
+    require_tenant_context: bool = False,
+    raise_on_error: bool = False,
+) -> str:
     """
     Unified AI generation entry point for NEXUS.
     Routes to AegisCore AI Core with Guardrails and Observability.
     """
     start_time = time.time()
-    
+    requested_model = (model or "").strip() or None
+    from app.nexus.benchmark import is_benchmark_mode
+    from app.services.provider_router import resolve_effective_org_id
+    eff_org = resolve_effective_org_id(organization_id)
+    if require_tenant_context and not eff_org:
+        raise ValueError(
+            "TENANT_CONTEXT_REQUIRED: generate_ai_response requires an active or explicit organization_id"
+        )
+    effective_strict = is_benchmark_mode() if strict_model is None else bool(strict_model)
+    resolved_model = resolve_model_name(requested_model, strict=effective_strict)
+
     # [PHASE 3] Guardrails Execution
     is_flagged, clean_prompt = SecurityGuardrail.sanitize_input(prompt)
     if is_flagged:
         # Trace the rejection
-        tracer.log_trace(agent_name="Guardrail", model=model, system_prompt=system, user_prompt=prompt, response=clean_prompt, latency_ms=0, guardrail_flagged=True)
+        tracer.log_trace(
+            agent_name="Guardrail",
+            model=resolved_model or requested_model or "",
+            system_prompt=system,
+            user_prompt=prompt,
+            response=clean_prompt,
+            latency_ms=0,
+            guardrail_flagged=True,
+            model_requested=requested_model,
+            model_resolved=resolved_model,
+        )
         return clean_prompt
-        
+
     from app.services.local_gemma_agent import call_local_gemma
-    
+    import inspect as _inspect
+
+    call_kwargs: Dict[str, Any] = {
+        "message": clean_prompt,
+        "system_prompt": system,
+        "format_type": format_type,
+        "model": requested_model,
+        "strict_model": effective_strict,
+    }
     try:
-        result = await call_local_gemma(message=clean_prompt, system_prompt=system, format_type=format_type)
-        response_text = result.get("response", "")
-        
-        # Estimate tokens (naive split for tracking)
-        prompt_tokens = len(clean_prompt.split()) + len(system.split())
-        completion_tokens = len(response_text.split())
+        sig_params = _inspect.signature(call_local_gemma).parameters
+        if "organization_id" in sig_params or any(
+            p.kind == _inspect.Parameter.VAR_KEYWORD for p in sig_params.values()
+        ):
+            call_kwargs["organization_id"] = eff_org
+    except (TypeError, ValueError):
+        pass
+
+    try:
+        result = await call_local_gemma(**call_kwargs)
+        response_text = str(result.get("response", ""))
+        selected_model = str(
+            result.get("selected_model")
+            or resolved_model
+            or requested_model
+            or ""
+        )
+        raw_actual = result.get("actual_model") if "actual_model" in result else None
+        actual_model = (
+            raw_actual.strip()
+            if isinstance(raw_actual, str) and raw_actual.strip()
+            else None
+        )
+        actual_model_verified = (
+            bool(result.get("actual_model_verified"))
+            if "actual_model_verified" in result
+            else (actual_model is not None)
+        )
+        model_used = str(
+            result.get("model_used")
+            or actual_model
+            or selected_model
+            or ""
+        )
+        did_fallback = bool(
+            result.get("fallback")
+            if "fallback" in result
+            else (not effective_strict and resolved_model and selected_model and selected_model != resolved_model)
+        )
+        fallback_from = result.get("fallback_from") if did_fallback else None
+        fallback_reason = result.get("fallback_reason") if did_fallback else None
+
+        usage = result.get("usage") if isinstance(result.get("usage"), dict) else {}
+        # Prefer provider usage metadata when available; conservative word fallback otherwise
+        prompt_tokens = int(usage.get("prompt_tokens") or 0) or (len(clean_prompt.split()) + len(system.split()))
+        completion_tokens = int(usage.get("completion_tokens") or 0) or len(response_text.split())
         latency_ms = (time.time() - start_time) * 1000
-        
+
         # [PHASE 1] Tracing Execution
         tracer.log_trace(
             agent_name="NexusRouter",
-            model=model,
+            model=model_used,
             system_prompt=system,
             user_prompt=clean_prompt,
             response=response_text,
             latency_ms=latency_ms,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
-            guardrail_flagged=False
+            guardrail_flagged=False,
+            model_requested=requested_model,
+            model_resolved=resolved_model,
+            model_selected=selected_model,
+            actual_model=actual_model,
+            actual_model_verified=actual_model_verified,
+            fallback=did_fallback,
+            fallback_from=fallback_from,
+            fallback_reason=fallback_reason,
         )
-        
+        try:
+            tracer.log_model_call({
+                "event": "generate_ai_response",
+                "model_requested": requested_model,
+                "model_resolved": resolved_model,
+                "model_selected": selected_model,
+                "actual_model": actual_model,
+                "actual_model_verified": actual_model_verified,
+                "model_used": model_used,
+                "fallback": did_fallback,
+                "fallback_from": fallback_from,
+                "fallback_reason": fallback_reason,
+                "strict_model": effective_strict,
+                "status": "ok",
+                "latency_ms": round(latency_ms, 1),
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+            })
+        except Exception:
+            pass
+
         return response_text
     except Exception as e:
-        logger.error(f"AI Generation Failed: {e}")
-        return f'{{"error": "AI Engine Failure: {str(e)}"}}'
+        latency_ms = (time.time() - start_time) * 1000
+        from app.core import vault
+        safe_err = vault.redact_secrets(str(e))
+        try:
+            tracer.log_model_call({
+                "event": "generate_ai_response",
+                "model_requested": requested_model,
+                "model_resolved": resolved_model,
+                "model_selected": None,
+                "actual_model": None,
+                "actual_model_verified": False,
+                "model_used": None,
+                "fallback": False,
+                "strict_model": effective_strict,
+                "status": "error",
+                "latency_ms": round(latency_ms, 1),
+                "provider_error": safe_err[:300],
+            })
+        except Exception:
+            pass
+        from app.services.provider_router import is_fail_closed_routing_error
+
+        logger.error(f"AI Generation Failed: {safe_err}")
+        if effective_strict or raise_on_error or is_fail_closed_routing_error(e):
+            raise
+        return f'{{"error": "AI Engine Failure: {safe_err}"}}'
 
 
 async def generate_validated(
@@ -212,6 +421,7 @@ async def generate_validated(
     response_model: Type[T],
     system: str = "",
     max_retries: int = 1,
+    strict_model: Optional[bool] = None,
 ) -> T:
     import traceback
     if model == "glm-5.1:cloud":
@@ -219,25 +429,88 @@ async def generate_validated(
         traceback.print_stack()
     """
     Generate a validated AI response using Instructor + LiteLLM.
-    Falls back through the model queue if the preferred model fails.
-
-    Phase 7 fix: every call now records structured telemetry (requested vs
-    actual model, fallback status, latency, token usage, failure category)
-    via tracer.log_model_call, and queue fallback uses BOUNDED cooldowns
-    instead of a mission-long blacklist. Metadata only — never prompt or
-    response bodies, never secrets.
+    Routes through the authoritative ProviderRouter with tenant-isolated
+    cooldowns/health and structured telemetry.
     """
     import time as _time
     import uuid as _uuid
     import litellm
     import instructor
+    import inspect
+    from app.nexus.benchmark import is_benchmark_mode
+    from app.services.provider_router import (
+        ProviderRouter,
+        get_router,
+        resolve_effective_org_id,
+        classify_failure_detail,
+        extract_provider_metadata,
+        POLICY_DENIED,
+        APPLICATION_ERROR,
+        SCOPE_NONE,
+    )
 
     _req_id = _uuid.uuid4().hex[:12]
+    effective_strict = is_benchmark_mode() if strict_model is None else bool(strict_model)
+    active_org_id = resolve_effective_org_id()
+    router = get_router()
+
+    fallback_cands: list[str] = []
+    if config.HEXSTRIKE_PRIMARY_MODEL:
+        fallback_cands.append(config.HEXSTRIKE_PRIMARY_MODEL)
+    if config.HEXSTRIKE_FALLBACK_MODEL and config.HEXSTRIKE_FALLBACK_MODEL not in fallback_cands:
+        fallback_cands.append(config.HEXSTRIKE_FALLBACK_MODEL)
+
+    def _load_candidates(org_id: Optional[str]) -> list[str]:
+        from app.services.local_gemma_agent import get_candidate_models
+        cands = list(get_candidate_models(organization_id=org_id))
+        for fc in fallback_cands:
+            if fc and fc not in cands:
+                cands.append(fc)
+        return [c for c in cands if c]
+
+    _supports_plan_route = isinstance(router, ProviderRouter) or (
+        hasattr(router, "plan_route")
+        and inspect.iscoroutinefunction(getattr(router, "plan_route", None))
+    )
+    if _supports_plan_route:
+        route_decision = await router.plan_route(
+            requested_model=model,
+            strict_model=effective_strict,
+            organization_id=active_org_id,
+            candidate_loader=_load_candidates,
+            fallback_candidates=fallback_cands,
+        )
+        resolved_target = route_decision.resolved_model
+        model_queue = list(route_decision.model_queue)
+        intended_primary = route_decision.intended_primary
+        pre_demoted_from = route_decision.pre_demoted_from
+    else:
+        resolved_target = resolve_model_name(model, strict=effective_strict)
+        if effective_strict:
+            if not resolved_target:
+                raise ValueError(
+                    "strict_model=True requires an explicit model name or configured HEXSTRIKE_PRIMARY_MODEL."
+                )
+            model_queue = [resolved_target]
+            intended_primary = resolved_target
+            pre_demoted_from = None
+        else:
+            raw_q: list[str] = []
+            if resolved_target:
+                raw_q.append(resolved_target)
+            for fc in _load_candidates(active_org_id):
+                if fc not in raw_q:
+                    raw_q.append(fc)
+            model_queue = _queue_with_cooldowns(raw_q, organization_id=active_org_id)
+            intended_primary = model_queue[0] if model_queue else None
+            pre_demoted_from = None
 
     def _log(**fields):
         try:
             tracer.log_model_call({"request_id": _req_id,
                                    "model_requested": model,
+                                   "model_resolved": resolved_target,
+                                   "intended_primary": intended_primary,
                                    "response_model": getattr(response_model, "__name__", ""),
                                    **fields})
         except Exception:
@@ -248,20 +521,51 @@ async def generate_validated(
         mode=instructor.Mode.MD_JSON,
     )
 
-    # Build model queue: try given model first, then fallbacks (locked to single model in benchmark)
-    from app.nexus.benchmark import is_benchmark_mode
-    if is_benchmark_mode():
-        model_queue = [model]
-    else:
-        model_queue = [model]
-        if config.HEXSTRIKE_PRIMARY_MODEL and config.HEXSTRIKE_PRIMARY_MODEL != model:
-            model_queue.append(config.HEXSTRIKE_PRIMARY_MODEL)
-        if config.HEXSTRIKE_FALLBACK_MODEL and config.HEXSTRIKE_FALLBACK_MODEL not in model_queue:
-            model_queue.append(config.HEXSTRIKE_FALLBACK_MODEL)
-        model_queue = _queue_with_cooldowns(model_queue)
+    import inspect
+    _in_cd_accepts_org = "organization_id" in inspect.signature(router.in_cooldown).parameters
+
+    def _is_cooling(m: str) -> bool:
+        return (
+            router.in_cooldown(m, organization_id=active_org_id)
+            if _in_cd_accepts_org
+            else router.in_cooldown(m)
+        )
 
     last_error = None
+    abort_fail_closed = False
+    cooldown_skips: list[str] = []
+    failed_attempts: list[tuple[str, str]] = []
+
+    def _compute_fallback(selected_model_name: str) -> tuple[bool, Optional[str], Optional[str]]:
+        if effective_strict:
+            return False, None, None
+        did_fb = bool(
+            (intended_primary and selected_model_name != intended_primary)
+            or cooldown_skips
+            or failed_attempts
+            or pre_demoted_from
+        )
+        if not did_fb:
+            return False, None, None
+        if cooldown_skips and cooldown_skips[0] == intended_primary:
+            return True, cooldown_skips[0], "cooldown"
+        if failed_attempts:
+            return True, failed_attempts[0][0], failed_attempts[0][1]
+        if cooldown_skips:
+            return True, cooldown_skips[0], "cooldown"
+        if pre_demoted_from:
+            return True, pre_demoted_from, "cooldown"
+        return True, intended_primary, "failover"
+
     for current_model in model_queue:
+        if _is_cooling(current_model):
+            if effective_strict:
+                raise RuntimeError(
+                    f"Requested strict model '{current_model}' is currently in cooldown."
+                )
+            if any(not _is_cooling(m) for m in model_queue):
+                cooldown_skips.append(current_model)
+                continue
         attempts_to_try = max_retries + 1
         for attempt in range(attempts_to_try):
             t0 = _time.time()
@@ -278,6 +582,7 @@ async def generate_validated(
                 if (prov and _active_ctx is not None and _active_ctx.is_valid and _active_ctx.organization_id)
                 else None
             )
+            has_tenant_cred = bool(api_key)
             try:
                 call_kwargs = {
                     "model": current_model,
@@ -293,6 +598,14 @@ async def generate_validated(
                     call_kwargs["api_key"] = api_key
                 result, raw = await client.chat.completions.create_with_completion(**call_kwargs)
                 _latency_ms = (_time.time() - t0) * 1000.0
+                raw_reported = getattr(raw, "model", None)
+                actual_model = (
+                    raw_reported.strip()
+                    if isinstance(raw_reported, str) and raw_reported.strip()
+                    else None
+                )
+                actual_model_verified = actual_model is not None
+                model_used = actual_model or current_model
                 usage = getattr(raw, "usage", None)
                 _p_tokens = getattr(usage, "prompt_tokens", None) if usage else None
                 _c_tokens = getattr(usage, "completion_tokens", None) if usage else None
@@ -302,9 +615,19 @@ async def generate_validated(
                     if _cd:
                         _r_tokens = getattr(_cd, "reasoning_tokens", 0) or 0
                 try:
+                    await router.record_success(
+                        current_model,
+                        _latency_ms / 1000.0,
+                        organization_id=active_org_id,
+                    )
+                except TypeError:
+                    await router.record_success(current_model, _latency_ms / 1000.0)
+                except Exception:
+                    pass
+                try:
                     from app.nexus.token_tracker import token_tracker
                     token_tracker.record_call(
-                        model=current_model,
+                        model=model_used,
                         prompt_tokens=_p_tokens or 0,
                         completion_tokens=_c_tokens or 0,
                         reasoning_tokens=_r_tokens,
@@ -313,8 +636,14 @@ async def generate_validated(
                     )
                 except Exception:
                     pass
-                _log(model_used=current_model,
-                     fallback=current_model != model,
+                _fb, _fb_from, _fb_reason = _compute_fallback(current_model)
+                _log(model_selected=current_model,
+                     actual_model=actual_model,
+                     actual_model_verified=actual_model_verified,
+                     model_used=model_used,
+                     fallback=_fb,
+                     fallback_from=_fb_from,
+                     fallback_reason=_fb_reason,
                      attempt=attempt + 1,
                      status="ok",
                      latency_ms=round(_latency_ms, 1),
@@ -325,17 +654,36 @@ async def generate_validated(
                 safe_err = vault.redact_secrets(str(e))
                 err_str = safe_err.lower()
                 _latency_ms = (_time.time() - t0) * 1000.0
-                from app.services.provider_router import classify_failure
-                category = classify_failure(err_str)
+                provider_meta = extract_provider_metadata(e)
+                detail = classify_failure_detail(
+                    safe_err,
+                    organization_id=active_org_id,
+                    has_tenant_credential=has_tenant_cred,
+                    provider_metadata=provider_meta,
+                    exc=e,
+                )
+                category = detail.category
                 rate_limited = category == "rate_limit"
-                _log(model_used=current_model,
-                     fallback=current_model != model,
+                _fb, _fb_from, _fb_reason = _compute_fallback(current_model)
+                _log(model_selected=current_model,
+                     actual_model=None,
+                     actual_model_verified=False,
+                     model_used=current_model,
+                     fallback=_fb,
+                     fallback_from=_fb_from,
+                     fallback_reason=_fb_reason,
                      attempt=attempt + 1,
                      status="error",
                      latency_ms=round(_latency_ms, 1),
                      provider_error=safe_err[:300],
                      failure_category=category,
+                     failure_scope=detail.scope,
                      rate_limit_event=rate_limited)
+
+                if category in (POLICY_DENIED, APPLICATION_ERROR):
+                    last_error = e
+                    abort_fail_closed = True
+                    break
 
                 # Transient 503 / ServiceUnavailable / ResourceExhausted exponential backoff
                 is_transient = any(t in err_str for t in (
@@ -352,18 +700,31 @@ async def generate_validated(
                         await _asyncio.sleep(backoff_delay)
                         continue
                     else:
+                        failed_attempts.append((current_model, category))
+                        blacklist_model(
+                            current_model,
+                            error=safe_err,
+                            organization_id=active_org_id,
+                            has_tenant_credential=has_tenant_cred,
+                            provider_metadata=provider_meta,
+                            exc=e,
+                        )
                         last_error = ProviderTemporaryFailure(f"Transient provider failure exhausted retries: {safe_err}")
                         break
 
-                # Connection errors won't be fixed by retrying — bounded
-                # cooldown and skip to the next model in the queue.
-                if "cannot connect" in err_str or "connection refused" in err_str or "econnrefused" in err_str:
-                    blacklist_model(current_model, error=safe_err)
-                    break
-                # Rate limit errors — bounded cooldown instead of a
-                # permanent mission blacklist.
-                if "rate limit" in err_str or "429" in err_str or "quota exceeded" in err_str or "too many requests" in err_str:
-                    blacklist_model(current_model, error=safe_err)
+                if detail.degrades_health and detail.scope != SCOPE_NONE and category in (
+                    "connection", "rate_limit", "auth", "credits", "unavailable", "timeout", "other"
+                ):
+                    failed_attempts.append((current_model, category))
+                    blacklist_model(
+                        current_model,
+                        error=safe_err,
+                        organization_id=active_org_id,
+                        has_tenant_credential=has_tenant_cred,
+                        provider_metadata=provider_meta,
+                        exc=e,
+                    )
+                    last_error = e
                     break
                 last_error = e
                 logger.warning(f"Validation ({current_model}) attempt {attempt + 1} failed: {safe_err}")
@@ -375,8 +736,11 @@ async def generate_validated(
                     )
                     prompt = correction_prompt
                     continue
+                failed_attempts.append((current_model, category))
             finally:
                 del api_key
+        if abort_fail_closed or effective_strict:
+            break
         logger.warning(f"All attempts failed for model {current_model}, trying next...")
 
     if isinstance(last_error, ProviderTemporaryFailure):
@@ -394,14 +758,50 @@ def get_tactical_recommendations(goal: str) -> Dict[str, Any]:
         "priority_targets": [],
     }
 
-def route_task(task_description: str) -> ModelDecision:
-    """Decides whether to use E2B or E4B based on complexity."""
+def optional_strict_kwargs(fn: Any, strict_model: Optional[bool]) -> Dict[str, Any]:
+    """Forward strict_model only when True/explicit and supported by fn's signature."""
+    if not strict_model:
+        return {}
+    import inspect as _inspect
+    try:
+        params = _inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return {}
+    if "strict_model" in params or any(
+        p.kind == _inspect.Parameter.VAR_KEYWORD for p in params.values()
+    ):
+        return {"strict_model": bool(strict_model)}
+    return {}
+
+
+def route_task(task_description: str, *, strict_model: Optional[bool] = None) -> ModelDecision:
+    """Decides whether to use E2B or E4B based on complexity (strict mode keeps primary)."""
+    from app.nexus.benchmark import is_benchmark_mode
     score = score_complexity(task_description)
-    
+    effective_strict = is_benchmark_mode() if strict_model is None else bool(strict_model)
+    if effective_strict:
+        return ModelDecision(
+            model="e4b",
+            reason="Benchmark strict mode preserves primary model",
+            complexity_score=score,
+        )
+
     if score >= config.NEXUS_COMPLEXITY_THRESHOLD:
         return ModelDecision(model="e4b", reason="High complexity features detected", complexity_score=score)
     else:
         return ModelDecision(model="e2b", reason="Task is reflexive and simple", complexity_score=score)
 
-def get_model_name(decision: str) -> str:
-    return config.HEXSTRIKE_PRIMARY_MODEL
+
+def get_model_name(decision: str, *, strict_model: Optional[bool] = None) -> str:
+    from app.nexus.benchmark import is_benchmark_mode
+    effective_strict = is_benchmark_mode() if strict_model is None else bool(strict_model)
+    if effective_strict and (decision or "").strip().lower() in (
+        "e2b", "e4b", "aegiscore", "aegiscore-core", "default", ""
+    ):
+        primary = (getattr(config, "HEXSTRIKE_PRIMARY_MODEL", "") or "").strip()
+        if not primary:
+            raise ValueError(
+                "strict_model=True requires an explicit model name or configured HEXSTRIKE_PRIMARY_MODEL."
+            )
+        return primary
+    return resolve_model_name(decision, strict=effective_strict) or config.HEXSTRIKE_PRIMARY_MODEL

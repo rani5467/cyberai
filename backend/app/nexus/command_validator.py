@@ -63,6 +63,8 @@ _INTERACTIVE_BY_TOOL = {
     "docker": {"-it", "--interactive"},
     "podman": {"-it", "--interactive"},
     "msfconsole": {"-i"},
+    "nc": {"-i", "--interactive"},
+    "ncat": {"-i", "--interactive"},
 }
 _DEFAULT_INTERACTIVE_FLAGS = {"--interactive", "-it"}
 

@@ -498,8 +498,13 @@ def next_service_assessment_step(state: Any) -> Optional[Any]:
         cmd = f"nc -nv -w 3 {target} {port}"
         if cmd in existing_cmds:
             mark_service_transport_connected(state, target, port)
-            # Only promote to HTTP if port or protocol is genuinely HTTP-capable
-            is_http_capable = port in (80, 443, 8080, 8000, 3000, 5000, 8443) or proto in ("http", "https")
+            # Promote to HTTP identification if port/protocol is HTTP-capable or unknown non-banner port
+            _known_non_http = {21, 22, 23, 25, 53, 88, 110, 111, 135, 139, 143, 161, 162, 389, 445, 554, 636, 873, 993, 995, 1433, 1521, 1883, 2049, 2375, 3306, 3389, 5432, 6379, 8009, 9100, 27017}
+            is_http_capable = (
+                port in (80, 443, 8080, 8000, 3000, 5000, 8443, 8820, 8825, 9020)
+                or proto in ("http", "https")
+                or (proto == "unknown" and port not in _known_non_http)
+            )
             if is_http_capable:
                 url = f"http://{target}:{port}/"
                 if url not in probed_urls and f"curl -s -i {url}" not in existing_cmds:

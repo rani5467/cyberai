@@ -286,7 +286,8 @@ class TestPolicyDeniedCooldown:
         ensure_admission_state(state)
         c = _candidate(capability_id="SQLMAP",
                       tool="sqlmap",
-                      argv=["sqlmap", "-u", "http://127.0.0.1:3000/admin"])
+                      argv=["sqlmap", "-u", "http://127.0.0.1:3000/search?q=1"],
+                      target="http://127.0.0.1:3000/search?q=1")
         # First attempt — admitted (fresh).
         first = admit_candidate(state, c)
         assert first.admitted

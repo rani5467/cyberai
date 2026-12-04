@@ -2,7 +2,7 @@
 
 > **Audit Execution Date**: November 19, 2026  
 > **Auditor Role**: Principal Architecture, Verification & Security Audit Team  
-> **Repository Commit**: [`de9a6de5b4a1fba1af4440d20e127f3c56a4fa89`](file:///home/kam/Desktop/files%20(6))  
+> **Repository Commit**: `de9a6de5b4a1fba1af4440d20e127f3c56a4fa89`  
 > **Branch**: `main`  
 > **Status**: **RECONCILED & AUTHORITATIVE**
 
@@ -15,7 +15,7 @@ This report performs a comprehensive, evidence-based reconciliation of the techn
 ### Headline Findings & Reconciliations
 
 1. **TypeScript Compilation Status (0 Errors Confirmed)**:
-   - **Contradiction Resolved**: The initial audit cited **389 TypeScript errors** based on a stale root artifact ([`tsc_errors.txt`](file:///home/kam/Desktop/files%20(6)/tsc_errors.txt)) generated on **October 21, 2026**.
+   - **Contradiction Resolved**: The initial audit cited **389 TypeScript errors** based on a stale root artifact (`tsc_errors.txt`) generated on **October 21, 2026**.
    - **Empirical Reality**: Executing `cd cyberai-frontend && npx tsc --noEmit` against TypeScript 5.5.0 in strict mode completes with **zero errors (exit code 0)**. Zero `@ts-nocheck`, `@ts-ignore`, or `@ts-expect-error` suppression comments exist in `cyberai-frontend/src/`. The previous remediation report claiming zero errors was **factually accurate**.
 2. **Test Execution Reality (Partial Pass / Regressions Identified)**:
    - **Contradiction Resolved**: The blanket claim that "all 2,454 tests passed 100%" was an conflation of discovered AST test symbols with executed tests.
@@ -26,7 +26,7 @@ This report performs a comprehensive, evidence-based reconciliation of the techn
    - **400-Line Arithmetic Discrepancy**: The 400-line variance was traced to a table transcription error where 400 lines were mistakenly omitted from the metadata category ($456,749$ vs. $457,149$ actual) during the split of shell scripts from extensionless playbook entry points.
 4. **Juice Shop 10-Minute Benchmark (10 Distinct Vulnerabilities Confirmed)**:
    - **Contradiction Resolved**: The benchmark logs record **19 raw confirmed validator triggers**, and `final_state['finding_counts']` reports **13 confirmed findings**. The claim of "17 distinct confirmed findings" resulted from counting raw probe alerts without root-cause deduplication.
-   - **Empirical Reality**: Forensic deduplication reveals **10 genuinely distinct vulnerability root causes** across **9 authentic OWASP Juice Shop challenges** (SQLi Error/Union, SQLi Auth Bypass, JWT Password Leak, Path Traversal via Null-Byte, Metrics Exposure, Swagger UI, Admin Config Exposure, DOM XSS, and Sensitive i18n Data) plus **1 generic HTTP misconfiguration** (Missing CSP). The harness ground truth file ([`tmp_audit/shop_ctf/ground_truth.json`](file:///home/kam/Desktop/files%20(6)/tmp_audit/shop_ctf/ground_truth.json)) was left unpopulated (`{}`).
+   - **Empirical Reality**: Forensic deduplication reveals **10 genuinely distinct vulnerability root causes** across **9 authentic OWASP Juice Shop challenges** (SQLi Error/Union, SQLi Auth Bypass, JWT Password Leak, Path Traversal via Null-Byte, Metrics Exposure, Swagger UI, Admin Config Exposure, DOM XSS, and Sensitive i18n Data) plus **1 generic HTTP misconfiguration** (Missing CSP). The harness ground truth file (`tmp_audit/shop_ctf/ground_truth.json`) was left unpopulated (`{}`).
 5. **Security Architecture & Deployment Readiness**:
    - **Single-Node Profile**: **CONDITIONAL GO** (requires static `SECRET_KEY`, reverse-proxy protection for 3 auxiliary unauthenticated routers, and single-worker execution).
    - **Clustered / Multi-Worker Profile**: **STRICT NO-GO** (blocked by SEC-03 in-memory WebSocket state, SEC-01 per-worker ephemeral signing keys, SQLite write locking, and lack of a distributed Redis pub/sub backplane).
@@ -139,13 +139,13 @@ See [`docs/project_audit/VERIFIED_TEST_EXECUTION_LEDGER.md`](file:///home/kam/De
 
 ### 4.1 Investigation of the 389 Error Claim
 The audit investigated why previous documentation reported 389 TypeScript compiler errors:
-- File inspection of [`tsc_errors.txt`](file:///home/kam/Desktop/files%20(6)/tsc_errors.txt) in the repository root revealed:
+- File inspection of `tsc_errors.txt` in the repository root revealed:
   ```
   File: tsc_errors.txt
   Size: 41,673 bytes | 389 lines
   Modify: 2026-10-21 13:38:06 +0100
   ```
-- The file [`tsc_errors.txt`](file:///home/kam/Desktop/files%20(6)/tsc_errors.txt) is a **stale historical artifact** created nearly one month prior to this audit during the early stages of the TypeScript migration.
+- The file `tsc_errors.txt` is a **stale historical artifact** created nearly one month prior to this audit during the early stages of the TypeScript migration.
 - The initial audit author read this text file from the project root rather than executing `tsc`.
 
 ### 4.2 Empirical Verification
@@ -168,11 +168,11 @@ cd cyberai-frontend && npx tsc --noEmit
 ## 5. Juice Shop Benchmark De-Duplication & Ground Truth Validation
 
 ### 5.1 Analysis of Benchmark Artifacts
-Forensic inspection of [`tmp_audit/shop_ctf/summary.json`](file:///home/kam/Desktop/files%20(6)/tmp_audit/shop_ctf/summary.json), [`trace.jsonl`](file:///home/kam/Desktop/files%20(6)/tmp_audit/shop_ctf/trace.jsonl), and [`report.md`](file:///home/kam/Desktop/files%20(6)/tmp_audit/shop_ctf/report.md):
+Forensic inspection of `tmp_audit/shop_ctf/summary.json`, `trace.jsonl`, and `report.md`:
 - **Target**: `http://127.0.0.1:3000` (OWASP Juice Shop v16.0.0)
 - **Duration**: 600.0s (10 minutes)
 - **Raw Confirmation Events**: 19 validator confirmations logged.
-- **Harness Ground Truth**: The file [`tmp_audit/shop_ctf/ground_truth.json`](file:///home/kam/Desktop/files%20(6)/tmp_audit/shop_ctf/ground_truth.json) contains `"ground_truth": {}` (unpopulated by the harness).
+- **Harness Ground Truth**: The file `tmp_audit/shop_ctf/ground_truth.json` contains `"ground_truth": {}` (unpopulated by the harness).
 
 ### 5.2 Deduplication to Root Vulnerabilities
 

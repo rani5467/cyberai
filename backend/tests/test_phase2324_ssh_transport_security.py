@@ -171,8 +171,16 @@ class TestSSHPipeDescriptorTransport:
                         host, port, username, "op_2324", "org-2324", "ws-2324", "m-2324-1"
                     )
 
+                closed_fds = []
+                real_close = os.close
+
+                def _spy_close(fd):
+                    closed_fds.append(fd)
+                    return real_close(fd)
+
                 with patch.object(executor_mod, "exec_gate", side_effect=_hybrid_exec_gate), \
                      patch.object(ssh_store, "request_credentials", side_effect=_fake_req_creds), \
+                     patch("app.services.subprocess_runner.os.close", side_effect=_spy_close), \
                      patch("app.services.subprocess_runner.asyncio.create_subprocess_exec", side_effect=_fake_create_subproc):
                     res = await executor_mod.shell_exec(
                         "ssh -o StrictHostKeyChecking=no root@10.0.0.5 'id'",
@@ -185,11 +193,12 @@ class TestSSHPipeDescriptorTransport:
                 assert secret not in res.stdout
                 assert secret not in res.stderr
                 assert ssh_store.host_credentials == {}
+                return closed_fds
             finally:
                 executor_mod.set_mission_id(None)
                 current_tenant_ctx.reset(tok)
 
-        asyncio.run(_run())
+        closed_fds = asyncio.run(_run())
 
         assert len(spawned_calls) == 1
         call = spawned_calls[0]
@@ -201,9 +210,8 @@ class TestSSHPipeDescriptorTransport:
         assert secret not in " ".join(call["argv"])
         assert secret not in json.dumps(call["env"])
         assert call["pipe_bytes"] == secret.encode("utf-8") + b"\n"
-        # Parent FD must already be closed
-        with pytest.raises(OSError):
-            os.fstat(call["pass_fds"][0])
+        # Parent FD must already be closed immediately after spawn
+        assert call["pass_fds"][0] in closed_fds
 
         # Verify zero secret exposure in AuditLog
         db = SessionLocal()

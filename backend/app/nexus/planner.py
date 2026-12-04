@@ -28,6 +28,7 @@ import re
 import shlex
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
+from urllib.parse import urlsplit
 
 from app.core.command_proposal import proposal_from_command_string
 from app.core.config import (
@@ -829,8 +830,20 @@ def should_continue_assessment(state: MissionState) -> bool:
     A single confirmed finding alone must never return false (complete) in full-pentest mode
     while meaningful untested attack surfaces, pending candidates, or complementary capabilities remain.
     """
-    # 1. Hard runtime budget reached
+    # 1. Hard runtime budget reached (including finalization reserve on bounded full missions)
     if remaining_mission_time(state) <= 0:
+        return False
+    _reserve_report = float(
+        getattr(state, "finalization_reserve", 0.0)
+        or getattr(_config, "PLAN_REPORT_RESERVE_SECONDS", 45.0)
+        or 45.0
+    )
+    if (
+        not getattr(state, "no_time_limit", False)
+        and 0.0 < float(getattr(state, "max_duration", 0.0) or 0.0) < 999999.0
+        and float(getattr(state, "max_duration", 0.0) or 0.0) > _reserve_report * 2
+        and remaining_mission_time(state) <= _reserve_report
+    ):
         return False
 
     # 2. Provider failure requires termination
@@ -1847,8 +1860,11 @@ class Planner:
     # ── plan generation ───────────────────────────────────────────────────────
     async def create_initial_plan(self, goal: str, target: str,
                                   start_monotonic: float = 0.0,
-                                  start_wall: float = 0.0) -> MissionState:
+                                  start_wall: float = 0.0,
+                                  mission_id: str = "",
+                                  is_benchmark: Optional[bool] = None) -> MissionState:
         from app.nexus.target_resolver import resolve_target_pipeline
+        from app.nexus.benchmark import detect_benchmark_mode, is_benchmark_mode
         target_raw = (target or "").strip().strip("`'\"").rstrip('/')
         resolved = resolve_target_pipeline(target_raw, goal)
         if resolved.is_unresolved:
@@ -1860,6 +1876,13 @@ class Planner:
 
         target = resolved.execution_target or resolved.normalized_target or (target_raw or "127.0.0.1")
         state = MissionState(goal=goal, target=target, status="planning")
+        if mission_id:
+            state.mission_id = mission_id
+        state.is_benchmark = (
+            bool(is_benchmark)
+            if is_benchmark is not None
+            else detect_benchmark_mode(state=state, goal=goal, mission_id=mission_id)
+        )
         state.target_scope = resolved.target_scope
         state.canonical_asset = resolved.canonical_asset
         if start_monotonic > 0.0:
@@ -1877,16 +1900,39 @@ class Planner:
 
         from app.nexus import router as _router
         from app.services.local_gemma_agent import get_candidate_models
-        from app.services.provider_router import get_router
+        from app.services.provider_router import ProviderRouter, get_router
+        import inspect as _inspect
+
+        _strict_bench = is_benchmark_mode(state)
+        _router_inst = get_router()
+        _supports_plan_route = isinstance(_router_inst, ProviderRouter) or (
+            hasattr(_router_inst, "plan_route")
+            and _inspect.iscoroutinefunction(getattr(_router_inst, "plan_route", None))
+        )
+        if _supports_plan_route:
+            _route = await _router_inst.plan_route(
+                strict_model=_strict_bench,
+                candidate_loader=lambda org_id: get_candidate_models(organization_id=org_id),
+            )
+            if _strict_bench and _route.cooling_models and _route.intended_primary in _route.cooling_models:
+                raise RuntimeError(
+                    f"Requested strict model '{_route.intended_primary}' is currently in cooldown."
+                )
+            model = _route.intended_primary
+        else:
+            if _strict_bench:
+                raise RuntimeError(
+                    "Authoritative ProviderRouter with plan_route() is required in strict benchmark mode."
+                )
+            candidates = get_candidate_models()
+            ordered = await _router_inst.select_models(candidates)
+            model = ordered[0] if ordered else None
+
+        if not model or not str(model).strip():
+            raise RuntimeError("Provider routing returned no eligible model.")
+        state.model_selected = model
 
         try:
-            try:
-                candidates = get_candidate_models()
-                ordered = await get_router().select_models(candidates)
-                model = ordered[0] if ordered else _config.HEXSTRIKE_PRIMARY_MODEL
-            except Exception as _router_err:
-                model = _config.HEXSTRIKE_PRIMARY_MODEL
-            state.model_selected = model
 
             try:
                 recommendations = _router.get_tactical_recommendations(goal)
@@ -2062,8 +2108,15 @@ class Planner:
             if _max_plan_window < _min_inference:
                 raise TimeoutError(f"Startup planning window ({_max_plan_window:.1f}s) is less than minimum inference duration ({_min_inference:.1f}s)")
             _init_timeout = min(_configured_init, _max_plan_window)
+            _gv_kwargs: Dict[str, Any] = {"system": E4B_PLANNER_PROMPT}
+            _gv_sig = _inspect.signature(generate_validated)
+            if _strict_bench and (
+                "strict_model" in _gv_sig.parameters
+                or any(p.kind == _inspect.Parameter.VAR_KEYWORD for p in _gv_sig.parameters.values())
+            ):
+                _gv_kwargs["strict_model"] = True
             plan = await asyncio.wait_for(
-                generate_validated(model, prompt, MissionPlan, system=E4B_PLANNER_PROMPT),
+                generate_validated(model, prompt, MissionPlan, **_gv_kwargs),
                 timeout=_init_timeout,
             )
             if plan is None:
@@ -2231,6 +2284,9 @@ class Planner:
             state.plan_source = "ai"
             state.model_used = model
         except Exception as e:
+            from app.services.provider_router import is_fail_closed_routing_error
+            if is_fail_closed_routing_error(e):
+                raise
             logger.error("AI plan generation failed: %s. Using fallback plan.", e)
             state.plan_source = "fallback"
             state.ai_error = str(e)
@@ -2496,15 +2552,20 @@ class Planner:
         # can reach typed validation or the executor.
         preflight = preflight_check(tool, argv, target=state.target or "")
         if not getattr(_config, "AEGISCORE_DISABLE_BLOCKERS", False) and not preflight.allowed:
+            _pf_ftype = (
+                FailureType.TOOL_NOT_INSTALLED
+                if preflight.reason == "TOOL_MISSING"
+                else FailureType.TOOL_USAGE_ERROR
+            )
             outcome = ExecutionOutcome(
                 tool=tool, argv=list(argv), target=state.target or "",
                 success=False, decision="denied",
-                failure_type=FailureType.TOOL_USAGE_ERROR,
+                failure_type=_pf_ftype,
                 policy_rule=preflight.reason,
                 retryable=False,
                 alternatives=([preflight.alternative]
                               if preflight.alternative else
-                              ALTERNATIVES.get(FailureType.TOOL_USAGE_ERROR.value, [])),
+                              ALTERNATIVES.get(_pf_ftype.value, [])),
             )
             self.failed_memory.remember(outcome)
             await self._fail_step(
@@ -2913,16 +2974,27 @@ class Planner:
                 _obs_kwargs = {}
                 if getattr(state, "mission_id", ""):
                     _obs_kwargs["mission_id"] = state.mission_id
+                from app.nexus.benchmark import is_benchmark_mode as _is_bench_fn
+                from app.nexus.router import optional_strict_kwargs as _opt_strict
+                _obs_strict_kwargs = _opt_strict(
+                    observe,
+                    True if _is_bench_fn(state) else None,
+                )
                 try:
                     findings = list(await observe(
                         step.id, tool or "unknown", step.command or "",
-                        step.output, outcome, **_obs_kwargs) or [])
+                        step.output, outcome, **_obs_kwargs, **_obs_strict_kwargs) or [])
                 except TypeError:
                     # Legacy observe() implementations (test doubles) predate the
-                    # mission_id parameter — retry without it rather than fail.
-                    findings = list(await observe(
-                        step.id, tool or "unknown", step.command or "",
-                        step.output, outcome) or [])
+                    # mission_id / strict_model parameters — retry without them.
+                    try:
+                        findings = list(await observe(
+                            step.id, tool or "unknown", step.command or "",
+                            step.output, outcome, **_obs_kwargs) or [])
+                    except TypeError:
+                        findings = list(await observe(
+                            step.id, tool or "unknown", step.command or "",
+                            step.output, outcome) or [])
             step.findings = findings
             state.evidence.extend(findings)
             await self._emit("findings", {
@@ -3786,14 +3858,21 @@ class Planner:
         # prompt so the model only ever saw them in the raw step output that
         # retrieved them (necessary context), never in synthesized prompts.
         evidence_text = self._redact_mission_text(evidence_text, state)
+        from app.nexus.benchmark import is_benchmark_mode, is_benchmark_metadata_endpoint
+
         if len(evidence_text) > 4000:
             try:
-                evidence_text = self.memory_compressor.compress_text(
-                    evidence_text, max_tokens=2000)
-            except Exception:
+                evidence_text = await self.memory_compressor.acompress_text(
+                    evidence_text,
+                    max_tokens=2000,
+                    strict_model=is_benchmark_mode(state),
+                )
+            except Exception as comp_exc:
+                from app.services.provider_router import is_fail_closed_routing_error
+                if is_fail_closed_routing_error(comp_exc):
+                    raise
                 evidence_text = evidence_text[-3000:]
 
-        from app.nexus.benchmark import is_benchmark_mode, is_benchmark_metadata_endpoint
         _is_step_bench_meta = is_benchmark_mode(state) and (
             is_benchmark_metadata_endpoint(getattr(last_step, "command", "") or "")
             or is_benchmark_metadata_endpoint(getattr(last_step, "target", "") or "")
@@ -3857,7 +3936,6 @@ class Planner:
         # endpoint hints. The full challenge catalog stays on state
         # but never reaches the prompt.
         try:
-            from app.nexus.benchmark import is_benchmark_mode
             if not is_benchmark_mode(state):
                 from app.nexus.challenge_ingestion import (
                     challenge_progress_block,
@@ -4079,8 +4157,19 @@ class Planner:
                 "DO NOT set mission_complete to true. Suggest concrete new_steps targeting unexplored endpoints, APIs, injection points, or auth bypasses."
             )
 
-        model_decision = route_task("evaluate mission complete and plan update")
-        model_name = get_model_name(model_decision.model)
+        from app.nexus.benchmark import is_benchmark_mode
+        from app.nexus.router import optional_strict_kwargs
+        from app.services.provider_router import is_fail_closed_routing_error
+
+        _strict_bench = is_benchmark_mode(state)
+        model_decision = route_task(
+            "evaluate mission complete and plan update",
+            **optional_strict_kwargs(route_task, _strict_bench if _strict_bench else None),
+        )
+        model_name = get_model_name(
+            model_decision.model,
+            **optional_strict_kwargs(get_model_name, _strict_bench if _strict_bench else None),
+        )
 
         # ── P17: single-call reflection ──
         # Previously EVERY reflection made two provider calls (raw JSON +
@@ -4125,13 +4214,21 @@ class Planner:
 
         try:
             reflection = await asyncio.wait_for(
-                generate_validated(model_name, prompt, ReflectionResult, max_retries=1),
+                generate_validated(
+                    model_name,
+                    prompt,
+                    ReflectionResult,
+                    max_retries=1,
+                    **optional_strict_kwargs(generate_validated, _strict_bench if _strict_bench else None),
+                ),
                 timeout=inference_timeout,
             )
         except asyncio.TimeoutError:
             primary_failure = TimeoutError(f"Reflection inference timed out after {inference_timeout:.1f}s")
             reflection = None
         except Exception as e:
+            if is_fail_closed_routing_error(e):
+                raise
             primary_failure = e
             reflection = None
         raw = {}
@@ -4149,12 +4246,19 @@ class Planner:
                 )
                 try:
                     res = await asyncio.wait_for(
-                        generate_ai_response(model_name, prompt, format_type="json"),
+                        generate_ai_response(
+                            model_name,
+                            prompt,
+                            format_type="json",
+                            **optional_strict_kwargs(generate_ai_response, _strict_bench if _strict_bench else None),
+                        ),
                         timeout=fallback_timeout,
                     )
                     if res:
                         raw = json.loads(extract_json(res))
-                except Exception:
+                except Exception as fb_e:
+                    if is_fail_closed_routing_error(fb_e):
+                        raise
                     raw = {}
             else:
                 raw = {}
@@ -4334,7 +4438,7 @@ class Planner:
 
         # Check if plateau has been reached
         is_plateau = int(getattr(state, "plateau_streak", 0)) >= 3 or plateau_stop_triggered(state)
-        if state.current_step < len(state.steps):
+        if any(getattr(s, "status", "pending") == "pending" for s in (state.steps[state.current_step:] if state.current_step < len(state.steps) else [])):
             state.empty_reflection_streak = 0
             return False
         if not is_fake_provider_active() and is_full_pentest_mission(state) and not pentest_target_findings_met(state):
@@ -4343,18 +4447,6 @@ class Planner:
                 vs = next_validation_step(state, cand)
                 if vs is not None:
                     await self._append_step(state, vs, reason="pentest continuation validation")
-                    state.empty_reflection_streak = 0
-                    return False
-
-            # 1a. Persisted eligible work items priority (application endpoints e.g. port 8820 /learn/login_form.php)
-            from app.nexus.work_item import get_eligible_work_items, work_item_to_step, mark_work_item_status
-            eligible_items = get_eligible_work_items(state)
-            if eligible_items:
-                best_item = eligible_items[0]
-                wi_step = work_item_to_step(state, best_item)
-                if wi_step is not None:
-                    mark_work_item_status(state, best_item.get("id"), "in_progress")
-                    await self._append_step(state, wi_step, reason="pending work item continuation")
                     state.empty_reflection_streak = 0
                     return False
 
@@ -4386,6 +4478,18 @@ class Planner:
                     state.terminal_classification = "COMPLETE"
                     state.stopped_reason = "plateau_honest_finalization"
                 return True
+
+            # 1a. Persisted eligible work items priority (application endpoints e.g. port 8820 /learn/login_form.php)
+            from app.nexus.work_item import get_eligible_work_items, work_item_to_step, mark_work_item_status
+            eligible_items = get_eligible_work_items(state)
+            if eligible_items:
+                best_item = eligible_items[0]
+                wi_step = work_item_to_step(state, best_item)
+                if wi_step is not None:
+                    mark_work_item_status(state, best_item.get("id"), "in_progress")
+                    await self._append_step(state, wi_step, reason="pending work item continuation")
+                    state.empty_reflection_streak = 0
+                    return False
 
             # 1b. Discovered network services priority: probe root of newly discovered open ports
             existing_cmds = {s.command for s in state.steps if s.command}
@@ -4640,14 +4744,48 @@ async def run_mission(goal: str, target: str = None,
         }
     active_target = resolved.execution_target or resolved.normalized_target or (target_raw or "127.0.0.1")
 
-    # Reset per-mission model blacklist + router health snapshot.
-    from app.nexus.router import reset_model_blacklist
-    reset_model_blacklist()
+    from app.nexus.benchmark import (
+        detect_benchmark_mode,
+        push_benchmark_context,
+        reset_benchmark_context,
+    )
+    _is_bench_mission = detect_benchmark_mode(
+        state=initial_state,
+        goal=goal,
+        mission_id=mission_id,
+    )
+    _bench_tok = push_benchmark_context(_is_bench_mission)
     try:
-        from app.services.provider_router import reset_router
-        reset_router()
-    except Exception:
-        pass
+        return await _run_mission_impl(
+            goal=goal,
+            active_target=active_target,
+            callback=callback,
+            initial_state=initial_state,
+            mission_id=mission_id,
+            t_mission_entry=t_mission_entry,
+            is_bench_mission=_is_bench_mission,
+        )
+    finally:
+        reset_benchmark_context(_bench_tok)
+        set_ai_analysis("")
+
+
+async def _run_mission_impl(
+    *,
+    goal: str,
+    active_target: str,
+    callback: Optional[Callable],
+    initial_state: Optional[MissionState],
+    mission_id: str,
+    t_mission_entry: float,
+    is_bench_mission: bool,
+) -> dict:
+    from app.nexus.target_resolver import resolve_target_pipeline
+    resolved = resolve_target_pipeline(active_target, goal)
+
+    # Note (AEG-MODEL-02-R3): Never reset global ProviderRouter / cooldown state at
+    # mission start; doing so erases other tenants' cooldowns, shared outages, and
+    # latency telemetry across concurrent or sequential missions.
 
     try:
         from app.nexus.executor import set_mission_target as _set_target, set_mission_id as _set_mid
@@ -4660,6 +4798,10 @@ async def run_mission(goal: str, target: str = None,
     planner = Planner(callback)
     if initial_state is not None:
         state = initial_state
+        if mission_id and not getattr(state, "mission_id", ""):
+            state.mission_id = mission_id
+        if is_bench_mission:
+            state.is_benchmark = True
         if not getattr(state, "start_monotonic", 0.0):
             state.start_monotonic = t_mission_entry
         if not getattr(state, "start_time", 0.0):
@@ -4670,7 +4812,12 @@ async def run_mission(goal: str, target: str = None,
             state.canonical_asset = resolved.canonical_asset
     else:
         state = await planner.create_initial_plan(
-            goal, active_target, start_monotonic=t_mission_entry, start_wall=t_wall_entry
+            goal,
+            active_target,
+            start_monotonic=t_mission_entry,
+            start_wall=t_wall_entry,
+            mission_id=mission_id,
+            is_benchmark=is_bench_mission,
         )
 
     if state.status == "failed":
@@ -4741,18 +4888,9 @@ async def run_mission(goal: str, target: str = None,
 
     _apply_mission_context(state, active_target)
 
-    from app.nexus.benchmark import is_benchmark_mode
-    _bench_env_set = False
-    if (
-        is_benchmark_mode(state)
-        or bool(mission_id and mission_id.startswith("bench_"))
-        or getattr(state, "is_benchmark", False)
-        or bool(os.environ.get("AEGISCORE_BENCHMARK_DURATION"))
-    ):
+    from app.nexus.benchmark import detect_benchmark_mode
+    if is_bench_mission or detect_benchmark_mode(state=state, goal=goal, mission_id=mission_id):
         state.is_benchmark = True
-        if os.environ.get("AEGISCORE_BENCHMARK_MODE", "").lower() not in ("1", "true", "yes"):
-            os.environ["AEGISCORE_BENCHMARK_MODE"] = "true"
-            _bench_env_set = True
 
     _has_explicit_benchmark_budget = (
         getattr(state, "is_benchmark", False)
@@ -5449,10 +5587,6 @@ async def run_mission(goal: str, target: str = None,
         except Exception as e:
             logger.warning("Could not destroy container %s: %s", _mission_container_id, e)
 
-    if _bench_env_set:
-        os.environ.pop("AEGISCORE_BENCHMARK_MODE", None)
-
-    set_ai_analysis("")
     return final_state
 
 

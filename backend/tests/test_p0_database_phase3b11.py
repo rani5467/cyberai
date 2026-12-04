@@ -20,6 +20,8 @@ from sqlalchemy import create_engine, text, inspect
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
+_BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
 from app.db.models import (
     Base,
     Organization,
@@ -355,9 +357,9 @@ def test_postgresql_18_disposable_cluster_migration_lifecycle():
         from alembic.config import Config
         from alembic import command
 
-        alembic_cfg = Config("backend/alembic.ini")
+        alembic_cfg = Config(os.path.join(_BACKEND_DIR, "alembic.ini"))
         alembic_cfg.set_main_option("sqlalchemy.url", pg_url)
-        alembic_cfg.set_main_option("script_location", "backend/migrations")
+        alembic_cfg.set_main_option("script_location", os.path.join(_BACKEND_DIR, "migrations"))
 
         # 1. Run migration up to b4c5d6e7f8a9
         command.upgrade(alembic_cfg, "b4c5d6e7f8a9")
@@ -507,11 +509,11 @@ def test_populated_migration_fixture_with_vault_and_operational_records():
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
 
-    spec = importlib.util.spec_from_file_location('mig', 'backend/migrations/versions/e1a2b3c4d5e6_add_enterprise_multitenancy.py')
+    spec = importlib.util.spec_from_file_location('mig', os.path.join(_BACKEND_DIR, 'migrations/versions/e1a2b3c4d5e6_add_enterprise_multitenancy.py'))
     mig = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mig)
 
-    spec2 = importlib.util.spec_from_file_location('mig2', 'backend/migrations/versions/f2a3b4c5d6e7_composite_integrity_and_triggers.py')
+    spec2 = importlib.util.spec_from_file_location('mig2', os.path.join(_BACKEND_DIR, 'migrations/versions/f2a3b4c5d6e7_composite_integrity_and_triggers.py'))
     mig2 = importlib.util.module_from_spec(spec2)
     spec2.loader.exec_module(mig2)
 
@@ -583,11 +585,11 @@ def test_membership_backfill_matrix_and_idempotency():
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
 
-    spec = importlib.util.spec_from_file_location('mig', 'backend/migrations/versions/e1a2b3c4d5e6_add_enterprise_multitenancy.py')
+    spec = importlib.util.spec_from_file_location('mig', os.path.join(_BACKEND_DIR, 'migrations/versions/e1a2b3c4d5e6_add_enterprise_multitenancy.py'))
     mig = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mig)
 
-    spec2 = importlib.util.spec_from_file_location('mig2', 'backend/migrations/versions/f2a3b4c5d6e7_composite_integrity_and_triggers.py')
+    spec2 = importlib.util.spec_from_file_location('mig2', os.path.join(_BACKEND_DIR, 'migrations/versions/f2a3b4c5d6e7_composite_integrity_and_triggers.py'))
     mig2 = importlib.util.module_from_spec(spec2)
     spec2.loader.exec_module(mig2)
 
@@ -654,6 +656,10 @@ def test_membership_backfill_matrix_and_idempotency():
 # Task 6: Migration Failure Recovery & Non-Transactional DDL Demonstration
 # ─────────────────────────────────────────────────────────────────────────────
 
+@pytest.mark.skipif(
+    os.environ.get("AEGISCORE_ALLOW_LIVE_DB_TEST") != "1",
+    reason="Live cyberai.db backup test disabled unless AEGISCORE_ALLOW_LIVE_DB_TEST=1",
+)
 def test_failure_injection_and_backup_recovery():
     """Verify physical backup restoration and explain SQLite non-transactional DDL behavior."""
     from scripts.db_backup import DatabaseBackupManager
@@ -707,6 +713,10 @@ def test_failure_injection_and_backup_recovery():
 # Task 7: Adoption Accounting Invariant
 # ─────────────────────────────────────────────────────────────────────────────
 
+@pytest.mark.skipif(
+    os.environ.get("AEGISCORE_ALLOW_LIVE_DB_TEST") != "1",
+    reason="Live cyberai.db verification disabled unless AEGISCORE_ALLOW_LIVE_DB_TEST=1",
+)
 def test_adoption_accounting_exact_counts():
     """Reconcile 6,488 operational records + 1 user + 4 tenancy = 6,493 application records on live cyberai.db."""
     conn = sqlite3.connect("backend/cyberai.db")

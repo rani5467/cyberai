@@ -58,7 +58,7 @@ class TestAlembicMigration:
 
         env = os.environ.copy()
         env["DATABASE_URL"] = db_url
-        env["AEGISCORE_ENV"] = "production"
+        env["AEGISCORE_ENV"] = "test"
 
         # 1. Upgrade to Phase 3A.1 migration via Alembic CLI
         res_up = subprocess.run(
@@ -129,16 +129,17 @@ class TestShortLivedCredentialAccess:
     def test_sync_cache_does_not_populate_config_or_environ(self, test_db, monkeypatch):
         """Synchronizing vault cache populates provider names but leaves config/environ empty."""
         secret = "AIzaSyD-transient-secret-key-12345"
-        vault.store_secret(test_db, "gemini", secret, user="admin")
-
         # Ensure global config and environ are clean
         monkeypatch.setattr(app_config, "GEMINI_API_KEY", "")
         monkeypatch.delenv("GEMINI_API_KEY", raising=False)
 
+        # Store secret for default legacy organization
+        vault.store_secret(test_db, "gemini", secret, user="admin", organization_id=models.LEGACY_ORG_ID)
+
         # Sync cache (as done during boot)
         configured_set = vault.sync_configured_providers_cache(test_db)
         assert "gemini" in configured_set
-        assert vault.is_provider_configured("gemini") is True
+        assert vault.is_provider_configured("gemini", organization_id=models.LEGACY_ORG_ID) is True
 
         # Assert no global plaintext values were set
         assert getattr(app_config, "GEMINI_API_KEY", "") == "", "Plaintext secret leaked into config.GEMINI_API_KEY!"
@@ -147,14 +148,14 @@ class TestShortLivedCredentialAccess:
     def test_on_demand_credential_retrieval_and_scope(self, test_db):
         """Credentials are decrypted on-demand and cleaned up after scope."""
         secret = "sk-ant-api03-temporary-scoped-secret-777"
-        vault.store_secret(test_db, "claude", secret, user="admin")
+        vault.store_secret(test_db, "claude", secret, user="admin", organization_id=models.LEGACY_ORG_ID)
 
         # Direct retrieval
-        retrieved = vault.get_runtime_credential("claude", db=test_db)
+        retrieved = vault.get_runtime_credential("claude", db=test_db, organization_id=models.LEGACY_ORG_ID)
         assert retrieved == secret
 
         # Context manager access
-        with vault.scoped_provider_credential("claude", db=test_db) as key:
+        with vault.scoped_provider_credential("claude", db=test_db, organization_id=models.LEGACY_ORG_ID) as key:
             assert key == secret
             del key
 
@@ -330,7 +331,7 @@ class TestNexusModelProviderResolution:
         monkeypatch.setattr(app_config, "GEMINI_API_KEY", "")
         monkeypatch.setattr(app_config, "DEEPSEEK_API_KEY", "")
 
-        vault.store_secret(test_db, "gemini", "AIzaSyD-live-test-12345", user="admin")
+        vault.store_secret(test_db, "gemini", "AIzaSyD-live-test-12345", user="admin", organization_id=models.LEGACY_ORG_ID)
         assert _provider_ok("gemini/gemini-3.8-flash") is True
 
         candidates = get_candidate_models()

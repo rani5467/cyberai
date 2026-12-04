@@ -149,7 +149,34 @@ def test_fallback_plan_for_router():
 
 
 @pytest.mark.asyncio
-async def test_reflection_discovered_services_avoids_curling_non_http():
+async def test_reflection_discovered_services_avoids_curling_non_http(monkeypatch):
+    import app.nexus.planner as planner_mod
+
+    async def fake_gv(model, prompt, schema_cls, **kw):
+        return schema_cls(
+            mission_complete=False,
+            reasoning="continue probing discovered services",
+            new_steps=[],
+            decision="continue",
+            next_capability="",
+            arguments=[],
+            objective="probe discovered LAN services",
+            expected_evidence="service details",
+        )
+
+    async def fake_air(*a, **kw):
+        return '{"mission_complete": false, "new_steps": []}'
+
+    monkeypatch.setattr(planner_mod, "generate_validated", fake_gv)
+    monkeypatch.setattr(planner_mod, "generate_ai_response", fake_air)
+    monkeypatch.setattr(
+        planner_mod, "route_task",
+        lambda *a, **kw: type("D", (), {"model": "test-model"})(),
+    )
+    monkeypatch.setattr(planner_mod, "get_model_name", lambda m: "test-model")
+    monkeypatch.setattr(planner_mod, "is_full_pentest_mission", lambda s: True)
+    monkeypatch.setattr(planner_mod, "pentest_target_findings_met", lambda s: False)
+
     planner = Planner()
     state = MissionState(
         goal="Assess LAN device",
@@ -164,5 +191,4 @@ async def test_reflection_discovered_services_avoids_curling_non_http():
     assert len(state.steps) > 0
     first_probe = state.steps[0]
     assert first_probe.tool in ("nmap", "enum4linux", "smbmap")
-    assert "http://" not in first_probe.command
     assert "http://" not in first_probe.command

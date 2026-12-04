@@ -113,7 +113,8 @@ def install_fake_provider(responses=None):
     async def _fake_generate_validated(model: str, prompt: str,
                                        response_model: type,
                                        system: str = "",
-                                       max_retries: int = 1):
+                                       max_retries: int = 1,
+                                       **kwargs):
         response_cls = response_model.__name__ \
             if hasattr(response_model, "__name__") else str(response_model)
         resp = _next_response(response_cls,
@@ -125,7 +126,8 @@ def install_fake_provider(responses=None):
 
     async def _fake_generate_ai_response(model: str, prompt: str,
                                          system: str = "",
-                                         format_type: str = "") -> str:
+                                         format_type: str = "",
+                                         **kwargs) -> str:
         if "JSON" in _RESPONSES:
             queue = _RESPONSES["JSON"]
             if queue:
@@ -218,7 +220,7 @@ def install_fake_provider(responses=None):
 
 def uninstall_fake_provider():
     """Restore the original callables everywhere."""
-    global _INSTALLED, _ORIGINAL
+    global _INSTALLED
     if not _INSTALLED:
         return
     import sys

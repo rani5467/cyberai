@@ -1,14 +1,15 @@
 import json
 from typing import Optional, List
 from app.nexus.prompts import OBSERVER_PROMPT
-from app.nexus.router import generate_ai_response, generate_validated
+from app.nexus.router import generate_ai_response, generate_validated, optional_strict_kwargs
 from app.nexus.models_validated import ObserverFindings
 from app.nexus.memory import store_evidence, store_tool_output
+from app.core import config as _config
 from app.core.config import HEXSTRIKE_PRIMARY_MODEL
 
 
 def _pick_model():
-    return HEXSTRIKE_PRIMARY_MODEL
+    return _config.HEXSTRIKE_PRIMARY_MODEL
 
 
 def _build_prompt(tool: str, output: str, outcome=None) -> str:
@@ -39,12 +40,24 @@ def _build_prompt(tool: str, output: str, outcome=None) -> str:
     return OBSERVER_PROMPT.format(tool=tool, output=truncated)
 
 
-async def extract_findings_from_output(tool: str, raw_output: str) -> List[str]:
+async def extract_findings_from_output(
+    tool: str,
+    raw_output: str,
+    *,
+    strict_model: Optional[bool] = None,
+) -> List[str]:
     if not raw_output or len(raw_output.strip()) == 0:
         return []
+    from app.nexus.benchmark import is_benchmark_mode
     prompt = _build_prompt(tool, raw_output)
     model = _pick_model()
-    response = await generate_ai_response(model, prompt, format_type="json")
+    effective_strict = is_benchmark_mode() if strict_model is None else bool(strict_model)
+    response = await generate_ai_response(
+        model,
+        prompt,
+        format_type="json",
+        **optional_strict_kwargs(generate_ai_response, effective_strict),
+    )
     findings = []
     try:
         findings_data = json.loads(response)
@@ -58,7 +71,8 @@ async def extract_findings_from_output(tool: str, raw_output: str) -> List[str]:
 
 
 async def observe(step_id: int, tool: str, command: str, output: str,
-                  outcome=None, mission_id: str = "default") -> List[str]:
+                  outcome=None, mission_id: str = "default",
+                  strict_model: Optional[bool] = None) -> List[str]:
     if not output or len(output.strip()) == 0:
         return []
     try:
@@ -70,18 +84,29 @@ async def observe(step_id: int, tool: str, command: str, output: str,
         pass
 
     from app.core.secret_redaction import redact_sshpass_commands
+    from app.nexus.benchmark import is_benchmark_mode
+    from app.services.provider_router import is_fail_closed_routing_error
     output = redact_sshpass_commands(output)
     prompt = _build_prompt(tool, output, outcome)
     model = _pick_model()
+    effective_strict = is_benchmark_mode() if strict_model is None else bool(strict_model)
     findings = []
     try:
         validated = await generate_validated(
             model, prompt, ObserverFindings,
             max_retries=1,
+            **optional_strict_kwargs(generate_validated, effective_strict),
         )
         findings = validated.findings
-    except Exception:
-        response = await generate_ai_response(model, prompt, format_type="json")
+    except Exception as e:
+        if is_fail_closed_routing_error(e):
+            raise
+        response = await generate_ai_response(
+            model,
+            prompt,
+            format_type="json",
+            **optional_strict_kwargs(generate_ai_response, effective_strict),
+        )
         try:
             findings_data = json.loads(response)
             if isinstance(findings_data, list):

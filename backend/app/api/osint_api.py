@@ -117,7 +117,7 @@ async def detect_waf(req: OSINTDomainRequest):
     import shutil
     if shutil.which("wafw00f"):
         target = req.domain if req.domain.startswith("http") else f"https://{req.domain}"
-        res = await gated_exec(["wafw00f", target], source="osint", timeout=25)
+        res = await gated_exec(["wafw00f", target], source="osint", target=target, timeout=25)
         clean = [l for l in res.stdout.splitlines() if "[*]" in l or "[+]" in l or "[-]" in l]
         return {"target": target, "detection": "\n".join(clean)}
     return {"error": "wafw00f not installed"}

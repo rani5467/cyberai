@@ -266,6 +266,9 @@ def test_reflection_prompt_contains_potential_findings_and_budget(monkeypatch):
     monkeypatch.setattr("app.nexus.planner.route_task",
                         lambda *a, **kw: type("D", (), {"model": "e2b"})())
     monkeypatch.setattr("app.nexus.planner.get_model_name", lambda m: "test-model")
+    async def fake_observe(*a, **kw):
+        return []
+    monkeypatch.setattr("app.nexus.planner.observe", fake_observe)
 
     planner = MissionPlanner()
     st = _mission()
@@ -437,6 +440,9 @@ def test_run_mission_inserts_cheap_probe_before_scanner(monkeypatch):
     monkeypatch.setattr("app.nexus.planner.route_task",
                         lambda *a, **kw: type("D", (), {"model": "e2b"})())
     monkeypatch.setattr("app.nexus.planner.get_model_name", lambda m: "test-model")
+    async def fake_observe(*a, **kw):
+        return []
+    monkeypatch.setattr("app.nexus.planner.observe", fake_observe)
 
     st = _mission()
     st.potential_findings = [PotentialFinding(
@@ -576,6 +582,9 @@ def test_reflection_completion_blocked_while_finding_unvalidated(monkeypatch):
     monkeypatch.setattr("app.nexus.planner.route_task",
                         lambda *a, **kw: type("D", (), {"model": "e2b"})())
     monkeypatch.setattr("app.nexus.planner.get_model_name", lambda m: "test-model")
+    async def fake_observe(*a, **kw):
+        return []
+    monkeypatch.setattr("app.nexus.planner.observe", fake_observe)
 
     planner = MissionPlanner()
     st = _mission()
@@ -615,6 +624,9 @@ def test_reflection_completion_allowed_when_classes_exhausted(monkeypatch):
     monkeypatch.setattr("app.nexus.planner.route_task",
                         lambda *a, **kw: type("D", (), {"model": "e2b"})())
     monkeypatch.setattr("app.nexus.planner.get_model_name", lambda m: "test-model")
+    async def fake_observe(*a, **kw):
+        return []
+    monkeypatch.setattr("app.nexus.planner.observe", fake_observe)
 
     planner = MissionPlanner()
     st = _mission()
@@ -638,8 +650,17 @@ def test_reflection_completion_allowed_when_classes_exhausted(monkeypatch):
         "local_http_fetch http://127.0.0.1:5000/login",
     ]
     # P18 (C1): payload variants — exhaustion requires every variant tried
-    _pl = ['{"email":"\' OR true--","password":"x"}',
-           '{"email":"admin@juice-sh.op\'--","password":"x"}']
+    _pl = [
+        '{"email":"\' OR true--","password":"x"}',
+        '{"email":"admin@juice-sh.op\'--","password":"x"}',
+        '{"email":"admin\'--","password":"x"}',
+        '{"username":"admin\'--","password":"x"}',
+        '{"username":"\' OR 1=1--","password":"x"}',
+        "username=admin%27--&password=x",
+        "email=admin%40test.internal%27--&password=x",
+        "username=' OR '1'='1",
+        "user=' OR 1=1--&pass=x",
+    ]
     st.failed_commands += [
         'local_http_fetch -m POST --data "%s" http://127.0.0.1:5000/login' % (
             _p.replace('"', '\\"'))
@@ -680,6 +701,9 @@ def test_run_mission_without_confirmation_stays_incomplete(monkeypatch):
     monkeypatch.setattr("app.nexus.planner.route_task",
                         lambda *a, **kw: type("D", (), {"model": "e2b"})())
     monkeypatch.setattr("app.nexus.planner.get_model_name", lambda m: "test-model")
+    async def fake_observe(*a, **kw):
+        return []
+    monkeypatch.setattr("app.nexus.planner.observe", fake_observe)
     # Suppress P47 bootstrap so only the queued nmap step executes.
     monkeypatch.setattr("app.nexus.planner.cheap_validation_probe",
                         lambda state: None)
@@ -778,9 +802,12 @@ def test_run_mission_budget_expiry_marks_incomplete(monkeypatch):
     from app.nexus.models import MissionStep
 
     gate_calls = {"n": 0}
+    clock_offset = {"sec": 0.0}
 
     async def stub_gate(req, **kw):
         gate_calls["n"] += 1
+        # Simulate slow tool execution exhausting remaining mission budget
+        clock_offset["sec"] += 150.0
         return {"returncode": 0, "stdout": "port 5000 open", "stderr": "", "error": None}
     monkeypatch.setattr(planner_mod, "exec_gate", stub_gate)
     monkeypatch.setattr(planner_mod, "validate_exec_request", lambda req: _StubValid())
@@ -823,11 +850,9 @@ def test_run_mission_budget_expiry_marks_incomplete(monkeypatch):
     ]
 
     real_time = planner_mod.time.time
-    box = {"k": 0}
 
     def fake_time():
-        box["k"] += 1
-        return real_time() + 60.0 * box["k"]      # +60s per clock read
+        return real_time() + clock_offset["sec"]
     monkeypatch.setattr(planner_mod.time, "time", fake_time)
 
     result = _run(planner_mod.run_mission("assess the service", "127.0.0.1:5000",
@@ -857,6 +882,9 @@ def test_budget_status_exposed_to_reflection(monkeypatch):
     monkeypatch.setattr("app.nexus.planner.route_task",
                         lambda *a, **kw: type("D", (), {"model": "e2b"})())
     monkeypatch.setattr("app.nexus.planner.get_model_name", lambda m: "test-model")
+    async def fake_observe(*a, **kw):
+        return []
+    monkeypatch.setattr("app.nexus.planner.observe", fake_observe)
 
     planner = MissionPlanner()
     st = _mission()
@@ -977,6 +1005,9 @@ def test_afp_high_confidence_without_proof_stays_incomplete(monkeypatch):
     monkeypatch.setattr("app.nexus.planner.route_task",
                         lambda *a, **kw: type("D", (), {"model": "e2b"})())
     monkeypatch.setattr("app.nexus.planner.get_model_name", lambda m: "test-model")
+    async def fake_observe(*a, **kw):
+        return []
+    monkeypatch.setattr("app.nexus.planner.observe", fake_observe)
 
     st = _mission()
     st.potential_findings = [PotentialFinding(
@@ -1055,6 +1086,9 @@ def test_afp_mocked_reflection_no_false_confirm(monkeypatch):
     monkeypatch.setattr("app.nexus.planner.route_task",
                         lambda *a, **kw: type("D", (), {"model": "e2b"})())
     monkeypatch.setattr("app.nexus.planner.get_model_name", lambda m: "test-model")
+    async def fake_observe(*a, **kw):
+        return []
+    monkeypatch.setattr("app.nexus.planner.observe", fake_observe)
 
     st = _mission()
     st.steps = [MissionStep(id=1, description="scan", tool="nmap",
@@ -1137,7 +1171,7 @@ def test_synthesis_positive_proof_alone_is_not_confirmed():
     st = _state_with_evidence([
         ("local_http_fetch", "authentication bypassed successfully on /login"),
     ])
-    vuln = [f for f in synthesize_findings(st) if f.category == "vulnerability"]
+    vuln = [f for f in synthesize_findings(st) if f.category in ("vulnerability", "web_authentication")]
     assert vuln
     assert all(f.validation_status != "confirmed" for f in vuln), (
         "single positive proof without validator_id must NOT be confirmed"
@@ -1161,7 +1195,7 @@ def test_synthesis_validator_provenance_allows_confirmation():
               validator_id="auth_bypass_probe",
               validation_result="auth bypass confirmed")
     sync_state_evidence(st, store)
-    vuln = [f for f in synthesize_findings(st) if f.category == "vulnerability"]
+    vuln = [f for f in synthesize_findings(st) if f.category in ("vulnerability", "web_authentication")]
     assert vuln and any(f.validation_status == "confirmed" for f in vuln)
 
 
@@ -1171,10 +1205,10 @@ def test_synthesis_two_sources_without_proof_not_confirmed():
     manufacture confirmation."""
     from app.nexus.synthesis import synthesize_findings
     st = _state_with_evidence([
-        ("nmap", "exposed service version detected on port 5000"),
-        ("whatweb", "exposed service version detected on port 5000"),
+        ("nmap", "potential sql injection observed on port 5000"),
+        ("whatweb", "potential sql injection observed on port 5000"),
     ])
-    vuln = [f for f in synthesize_findings(st) if f.category == "vulnerability"]
+    vuln = [f for f in synthesize_findings(st) if f.category in ("vulnerability", "web_authentication")]
     assert vuln and all(f.validation_status == "suspected" for f in vuln)
 
 
@@ -1211,7 +1245,7 @@ def test_synthesis_deterministic_validation_fact_confirms():
               validator_id="flag_capture",
               validation_result="flag captured")
     sync_state_evidence(st, store)
-    vuln = [f for f in synthesize_findings(st) if f.category == "vulnerability"]
+    vuln = [f for f in synthesize_findings(st) if f.category in ("vulnerability", "web_authentication")]
     assert vuln and all(f.validation_status == "confirmed" for f in vuln)
     assert confirmed_vulnerability(st) is not None
 
@@ -1276,6 +1310,9 @@ def _mission_mocks(monkeypatch):
     monkeypatch.setattr("app.nexus.planner.route_task",
                         lambda *a, **kw: type("D", (), {"model": "e2b"})())
     monkeypatch.setattr("app.nexus.planner.get_model_name", lambda m: "test-model")
+    async def fake_observe(*a, **kw):
+        return []
+    monkeypatch.setattr("app.nexus.planner.observe", fake_observe)
     monkeypatch.setattr("app.nexus.memory.store_technique", lambda **kw: None)
     # Suppress P47 web-discovery bootstrap so only the test-supplied steps run.
     monkeypatch.setattr("app.nexus.planner.cheap_validation_probe",

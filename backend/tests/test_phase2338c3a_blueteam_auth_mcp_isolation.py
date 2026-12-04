@@ -492,7 +492,7 @@ async def test_04_mcp_bridge_run_tool_scope_broadcast_and_seven_file_tools(tmp_p
             for bad in (
                 "/tmp",
                 str(outside_tmp),
-                "/home/kam/Desktop/files (6)/backend/app/main.py",
+                str(Path(__file__).resolve().parents[1] / "app" / "main.py"),
                 "/etc/passwd",
                 str(other_file),
                 str(escape_link),

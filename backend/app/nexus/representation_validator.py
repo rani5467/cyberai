@@ -105,8 +105,6 @@ _REPRESENTATION_RULES: List[RepresentationRule] = [
 
 
 NON_APP_DOC_PREFIXES = (
-    "/bkimminich",
-    "/juice-shop",
     "/companion-guide",
     "/docs/",
     "/documentation/",
@@ -122,6 +120,9 @@ NON_APP_DOC_PREFIXES = (
 def is_doc_path(path: str) -> bool:
     if not path:
         return False
+    from app.nexus.surface_tracker import is_doc_path as _tracker_is_doc_path
+    if _tracker_is_doc_path(path):
+        return True
     low = (path or "").lower().strip()
     return any(
         low.startswith(pre)

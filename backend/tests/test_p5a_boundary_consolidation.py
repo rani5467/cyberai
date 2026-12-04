@@ -86,6 +86,46 @@ def _fake_user():
     return SimpleNamespace(username="alice")
 
 
+def _fake_ctx():
+    from app.core.tenant_context import TenantContext, ContextLifecycle
+    return TenantContext(
+        user_id=1,
+        username="alice",
+        organization_id="org-default",
+        workspace_id="ws-default",
+        organization_role="owner",
+        workspace_role="lead",
+        scope="workspace",
+        lifecycle=ContextLifecycle(context_type="test"),
+    )
+
+
+class _FakeBlueDB:
+    def __init__(self, alerts=None):
+        self.added = []
+        self._alerts = list(alerts or [])
+
+    def add(self, obj, *a, **k):
+        self.added.append(obj)
+
+    def commit(self, *a, **k):
+        pass
+
+    def query(self, *a, **k):
+        alerts = self._alerts
+        return SimpleNamespace(
+            filter=lambda *fa, **fk: SimpleNamespace(
+                order_by=lambda *oa, **ok: SimpleNamespace(
+                    limit=lambda *la, **lk: SimpleNamespace(all=lambda: alerts),
+                    all=lambda: alerts,
+                ),
+                all=lambda: alerts,
+                first=lambda: (alerts[0] if alerts else None),
+            ),
+            all=lambda: alerts,
+        )
+
+
 @pytest.fixture(autouse=True)
 def _no_unrestricted(monkeypatch):
     from app.core import config
@@ -101,7 +141,7 @@ async def test_blue_team_lockdown_routes_through_exec_gate(monkeypatch):
         return {"returncode": 0, "stdout": "OK", "stderr": "", "output": "OK", "gated": True}
 
     monkeypatch.setattr("app.core.exec_gate.exec_gate", _gate)
-    res = await bt.emergency_lockdown(_fake_user())
+    res = await bt.emergency_lockdown(_fake_user(), ctx=_fake_ctx(), db=None)
     assert res["status"] == "lockdown_active"
     assert reqs == [
         ["iptables", "-A", "INPUT", "-i", "lo", "-j", "ACCEPT"],
@@ -119,7 +159,7 @@ async def test_blue_team_block_ip_routes_through_exec_gate(monkeypatch):
         return {"returncode": 0, "stdout": "ok", "stderr": "", "gated": True}
 
     monkeypatch.setattr("app.core.exec_gate.exec_gate", _gate)
-    res = await bt.block_ip(bt.FirewallRequest(ip="1.2.3.4"), _fake_user())
+    res = await bt.block_ip(bt.FirewallRequest(ip="1.2.3.4"), _fake_user(), ctx=_fake_ctx(), db=None)
     assert res["status"] == "success"
     assert reqs == [["iptables", "-A", "INPUT", "-s", "1.2.3.4", "-j", "DROP"]]
 
@@ -133,7 +173,7 @@ async def test_blue_team_unblock_routes_through_exec_gate(monkeypatch):
         return {"returncode": 0, "stdout": "ok", "stderr": "", "gated": True}
 
     monkeypatch.setattr("app.core.exec_gate.exec_gate", _gate)
-    await bt.unblock_ip("10.0.0.1", _fake_user())
+    await bt.unblock_ip("10.0.0.1", _fake_user(), ctx=_fake_ctx())
     assert reqs == [["iptables", "-D", "INPUT", "-s", "10.0.0.1", "-j", "DROP"]]
 
 
@@ -146,9 +186,14 @@ async def test_blue_team_firewall_rules_gated_read(monkeypatch):
         return {"returncode": 0, "stdout": "Chain INPUT (policy DROP)", "stderr": "", "gated": True}
 
     monkeypatch.setattr("app.core.exec_gate.exec_gate", _gate)
-    res = await bt.get_firewall_rules(_fake_user())
-    assert reqs == [["iptables", "-L", "INPUT", "-n"]]
-    assert "Chain INPUT" in res["rules"]
+    monkeypatch.setattr(bt, "_get_tenant_firewall_entries", lambda db, org_id, ws_id: [
+        {"num": 1, "target": "DROP", "ip": "1.2.3.4", "source": "blue_team", "timestamp": "2026-01-01T00:00:00"}
+    ])
+    res = await bt.get_firewall_rules(_fake_user(), ctx=_fake_ctx(), db=_FakeBlueDB())
+    # Phase 2.3.3.8: firewall read returns tenant-scoped state without reading host-wide iptables
+    assert reqs == []
+    assert "Chain TENANT-INPUT" in res["rules"]
+    assert "1.2.3.4" in res["rules"]
 
 
 async def test_blue_team_blacklist_gated_read(monkeypatch):
@@ -157,13 +202,14 @@ async def test_blue_team_blacklist_gated_read(monkeypatch):
 
     async def _gate(req, **kw):
         reqs.append(list(req.argv))
-        out = ("Chain INPUT (policy ACCEPT)\nnum target prot opt source destination\n"
-               "1 DROP all -- 1.2.3.4 0.0.0.0/0\n")
-        return {"returncode": 0, "stdout": out, "stderr": "", "gated": True}
+        return {"returncode": 0, "stdout": "", "stderr": "", "gated": True}
 
     monkeypatch.setattr("app.core.exec_gate.exec_gate", _gate)
-    res = await bt.get_blacklist(_fake_user())
-    assert reqs == [["iptables", "-L", "INPUT", "-n", "--line-numbers"]]
+    monkeypatch.setattr(bt, "_get_tenant_firewall_entries", lambda db, org_id, ws_id: [
+        {"num": 1, "target": "DROP", "ip": "1.2.3.4", "source": "blue_team", "timestamp": "2026-01-01T00:00:00"}
+    ])
+    res = await bt.get_blacklist(_fake_user(), ctx=_fake_ctx(), db=_FakeBlueDB())
+    assert reqs == []
     assert any(b["ip"] == "1.2.3.4" for b in res["blacklist"])
 
 
@@ -176,7 +222,8 @@ async def test_blue_team_network_scan_gated(monkeypatch):
         return {"returncode": 0, "stdout": "Nmap done", "stderr": "", "gated": True}
 
     monkeypatch.setattr("app.core.exec_gate.exec_gate", _gate)
-    await bt.network_ping_sweep(bt.NetScanRequest(target="127.0.0.1"), _fake_user())
+    monkeypatch.setattr(bt, "_resolve_blue_authorized_networks", lambda *a, **kw: ["127.0.0.1"])
+    await bt.network_ping_sweep(bt.NetScanRequest(target="127.0.0.1"), _fake_user(), ctx=_fake_ctx(), db=_FakeBlueDB())
     assert reqs == [["nmap", "-sn", "127.0.0.1"]]
 
 
@@ -197,20 +244,10 @@ async def test_blue_team_monitor_never_executes_firewall_commands(monkeypatch):
     monkeypatch.setattr("app.core.exec_gate.exec_gate", _gate)
     monkeypatch.setattr(bt.ai_service, "call_local_gemma", _ai)
 
-    class _FakeDB:
-        def __init__(self):
-            self.added = []
-        def add(self, obj, *a, **k):
-            self.added.append(obj)
-        def commit(self, *a, **k):
-            pass
-        def query(self, *a, **k):
-            return SimpleNamespace(all=lambda: [])
-
-    fake_db = _FakeDB()
+    fake_db = _FakeBlueDB()
     res = await bt.monitor_and_quarantine(
         bt.LogAnalysisRequest(log="1.2.3.4 port 80 scan syn probe"),
-        _fake_user(), fake_db)
+        _fake_user(), ctx=_fake_ctx(), db=fake_db)
     assert res["status"] == "threat_detected"
     assert res["blocked"] is False
     assert res["firewall_action"] == "none"
@@ -221,6 +258,7 @@ async def test_blue_team_monitor_never_executes_firewall_commands(monkeypatch):
 
 async def test_blue_team_forensic_metadata_gated_and_safepath(monkeypatch):
     from app.api import blue_team as bt
+    from app.core.tenant_context import current_tenant_ctx
     reqs = []
 
     async def _gate(req, **kw):
@@ -228,17 +266,23 @@ async def test_blue_team_forensic_metadata_gated_and_safepath(monkeypatch):
         return {"returncode": 0, "stdout": "exif ok", "stderr": "", "gated": True}
 
     monkeypatch.setattr("app.core.exec_gate.exec_gate", _gate)
-    # SafePath denies sensitive locations
-    res = await bt.analyze_metadata("/etc/passwd", user=_fake_user())
-    assert res["status"] == "error"
-    assert reqs == []
-    # Allowed root (/tmp) routes through the gate
-    await bt.analyze_metadata("/tmp/p5a_test.bin", user=_fake_user())
-    assert len(reqs) == 1 and reqs[0][0] == "exiftool"
+    ctx = _fake_ctx()
+    tok = current_tenant_ctx.set(ctx)
+    try:
+        # SafePath denies sensitive locations
+        res = await bt.analyze_metadata("/etc/passwd", user=_fake_user(), ctx=ctx)
+        assert res["status"] == "error"
+        assert reqs == []
+        # Allowed root (/tmp) routes through the gate
+        await bt.analyze_metadata("/tmp/p5a_test.bin", user=_fake_user(), ctx=ctx)
+        assert len(reqs) == 1 and reqs[0][0] == "exiftool"
+    finally:
+        current_tenant_ctx.reset(tok)
 
 
 async def test_blue_team_discovery_uses_gated_reads(monkeypatch):
     from app.api import blue_team as bt
+    from app.core.tenant_context import current_tenant_ctx
     reqs = []
 
     async def _gate(req, **kw):
@@ -251,15 +295,11 @@ async def test_blue_team_discovery_uses_gated_reads(monkeypatch):
 
     monkeypatch.setattr("app.core.exec_gate.exec_gate", _gate)
 
-    class _FakeDB:
-        def add(self, *a, **k):
-            pass
-        def commit(self, *a, **k):
-            pass
-        def query(self, *a, **k):
-            return SimpleNamespace(all=lambda: [])
-
-    assets = await bt.discover_local_network(_FakeDB(), "alice")
+    tok = current_tenant_ctx.set(_fake_ctx())
+    try:
+        assets = await bt.discover_local_network(_FakeBlueDB(), "alice", workspace_id="ws-default")
+    finally:
+        current_tenant_ctx.reset(tok)
     tools = [r[0] for r in reqs]
     assert tools == ["ip", "ip"]
     assert all("neigh" in r or "route" in r for r in reqs)
@@ -273,7 +313,7 @@ async def test_blue_team_gate_denial_is_loud(monkeypatch):
         raise GateDenied("not allowed by policy")
 
     monkeypatch.setattr("app.core.exec_gate.exec_gate", _deny)
-    res = await bt.block_ip(bt.FirewallRequest(ip="9.9.9.9"), _fake_user())
+    res = await bt.block_ip(bt.FirewallRequest(ip="9.9.9.9"), _fake_user(), ctx=_fake_ctx(), db=None)
     assert res["status"] == "security_violation"
     assert "Gate denial" in res["output"]
 

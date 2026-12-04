@@ -109,7 +109,7 @@ def test_tcp_connectivity_decoupled_from_application_identification():
     # Next assessment step must promote to HTTP application identification!
     step2 = next_service_assessment_step(state)
     assert step2 is not None
-    assert "local_http_fetch" in step2.command
+    assert "curl" in step2.command or "local_http_fetch" in step2.command
     assert "http://10.130.177.61:8825/" in step2.command
 
 

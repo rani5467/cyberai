@@ -170,13 +170,17 @@ def test_non_file_category_4xx_stays_error():
 
 def test_step_budget_scanner_vs_default_and_clamp():
     from app.nexus.planner import _step_budget_seconds
-    st = _mission()
-    assert _step_budget_seconds(st, "ffuf") == 240
-    assert _step_budget_seconds(st, "nuclei") == 240
-    assert _step_budget_seconds(st, "local_http_fetch") == 120
-    assert _step_budget_seconds(st, "curl") == 120
-    late = _mission()
-    late.start_time = time.time() - 560.0           # 40 s left
+    from app.nexus.models import MissionState
+    remote = MissionState(goal="assess", target="http://198.51.100.10",
+                          start_time=time.time(), max_duration=600.0)
+    assert _step_budget_seconds(remote, "ffuf") == 45
+    assert _step_budget_seconds(remote, "nuclei") == 45
+    assert _step_budget_seconds(remote, "local_http_fetch") == 120
+    assert _step_budget_seconds(remote, "curl") == 120
+    loopback = _mission()
+    assert _step_budget_seconds(loopback, "ffuf") <= 45
+    late = MissionState(goal="assess", target="http://198.51.100.10",
+                        start_time=time.time() - 560.0, max_duration=600.0)
     assert _step_budget_seconds(late, "ffuf") <= 60
 
 
